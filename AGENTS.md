@@ -1,3 +1,8 @@
+# Reglas del proyecto
+
+Antes de escribir código, lee docs/COMO_TRABAJAMOS.md completo y sigue la sección "Reglas para la IA".
+Pregunta a tu usuario quién es (Héctor, Samuel o Andrés) y trabaja solo en su módulo.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
