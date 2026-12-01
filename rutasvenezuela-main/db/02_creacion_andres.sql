@@ -1,0 +1,25 @@
+-- =============================================
+-- Autor: Andrés Castellanos (C.I. 30.990.283)
+-- Bloque 3: Rutas, Topología Vial y Transporte
+-- Contenido: creación de tablas, llaves primarias, únicas, CHECK y FK dentro del bloque
+-- =============================================
+SET search_path TO rutas;
+
+-- Tablas de este bloque (nombres del modelo lógico, sección 5.1 de la primera entrega):
+--   ruta
+--   fija
+--   dinamica
+--   preferencia_transporte_dinamica
+--   clasifica_ruta
+--   paso_ruta
+--   via
+--   nodo
+--   tramo
+--   modo_permitido_tramo
+--   accede_por
+--   parada
+--   equipamiento_parada
+--   cercana_a
+--
+-- Las FK que apuntan a tablas de OTRO bloque NO van aquí: van en 04_fk_entre_bloques.sql.
+-- Junto a cada constraint, el número de restricción del modelo lógico: -- Restricción N
