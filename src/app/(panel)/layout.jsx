@@ -1,4 +1,16 @@
-// Layout del panel (todo lo que requiere sesión). Héctor agrega el menú y la verificación de sesión.
+// Responsable: Héctor Gago
+// Layout del panel: menú lateral, barra superior con el usuario y encabezado de cada pantalla.
+// Pendiente: verificación de sesión (rama hector/conexion-y-login).
+import { Suspense } from 'react';
+import { Shell } from '@/components/layout/Shell';
+
+// Las pantallas leen la URL (?tab=, ?form=…), así que se generan en cada visita.
+export const dynamic = 'force-dynamic';
+
 export default function PanelLayout({ children }) {
-  return <main className="min-h-screen">{children}</main>;
+  return (
+    <Suspense fallback={null}>
+      <Shell>{children}</Shell>
+    </Suspense>
+  );
 }
