@@ -81,3 +81,78 @@ CREATE TABLE accesibilidad_visitante (
     CONSTRAINT ck_accesibilidad_visitante_tipo
         CHECK (tipo IN ('física', 'sensorial'))
 );
+
+-- ---------------------------------------------
+-- Relación 4: GUIA
+-- ---------------------------------------------
+CREATE TABLE guia (
+    num_rtn               VARCHAR(20)   NOT NULL,
+    cod_licencia          VARCHAR(20)   NOT NULL,
+    nombres               VARCHAR(60)   NOT NULL,
+    apellidos             VARCHAR(60)   NOT NULL,
+    acreditacion_oficial  VARCHAR(150)  NOT NULL,
+    anos_trayectoria      INTEGER       NOT NULL,
+    tarifa_horaria        NUMERIC(10,2) NOT NULL,
+    zona                  VARCHAR(100)  NOT NULL,
+    id_usuario            INTEGER       NOT NULL,
+    CONSTRAINT pk_guia PRIMARY KEY (num_rtn, cod_licencia),
+    CONSTRAINT fk_guia_usuario FOREIGN KEY (id_usuario)
+        REFERENCES usuario (id_usuario),
+    -- Restricción 30: dos guías no comparten id_usuario (clave alterna)
+    CONSTRAINT uq_guia_id_usuario UNIQUE (id_usuario),
+    -- Restricción 4
+    CONSTRAINT ck_guia_anos_trayectoria CHECK (anos_trayectoria >= 0),
+    -- Restricción 5
+    CONSTRAINT ck_guia_tarifa_horaria CHECK (tarifa_horaria > 0)
+);
+
+-- ---------------------------------------------
+-- Relación 5: ESPECIALIDAD_GUIA
+-- Atributo multivaluado especialidad de GUIA
+-- ---------------------------------------------
+CREATE TABLE especialidad_guia (
+    num_rtn       VARCHAR(20)  NOT NULL,
+    cod_licencia  VARCHAR(20)  NOT NULL,
+    especialidad  VARCHAR(60)  NOT NULL,
+    CONSTRAINT pk_especialidad_guia
+        PRIMARY KEY (num_rtn, cod_licencia, especialidad),
+    CONSTRAINT fk_especialidad_guia_guia
+        FOREIGN KEY (num_rtn, cod_licencia)
+        REFERENCES guia (num_rtn, cod_licencia)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+-- ---------------------------------------------
+-- Relación 6: IDIOMA_GUIA
+-- Atributo multivaluado idioma de GUIA
+-- ---------------------------------------------
+CREATE TABLE idioma_guia (
+    num_rtn       VARCHAR(20)  NOT NULL,
+    cod_licencia  VARCHAR(20)  NOT NULL,
+    idioma        VARCHAR(30)  NOT NULL,
+    CONSTRAINT pk_idioma_guia
+        PRIMARY KEY (num_rtn, cod_licencia, idioma),
+    CONSTRAINT fk_idioma_guia_guia
+        FOREIGN KEY (num_rtn, cod_licencia)
+        REFERENCES guia (num_rtn, cod_licencia)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+-- ---------------------------------------------
+-- Relación 7: ADSCRITO
+-- Interrelación M:N entre GUIA y RUTA
+-- La FK hacia RUTA (bloque de Andrés) va en 04_fk_entre_bloques.sql
+-- ---------------------------------------------
+CREATE TABLE adscrito (
+    num_rtn           VARCHAR(20)   NOT NULL,
+    cod_licencia      VARCHAR(20)   NOT NULL,
+    nombre_estado     VARCHAR(100)  NOT NULL,
+    nombre_municipio  VARCHAR(100)  NOT NULL,
+    nombre_ruta       VARCHAR(120)  NOT NULL,
+    CONSTRAINT pk_adscrito
+        PRIMARY KEY (num_rtn, cod_licencia, nombre_estado, nombre_municipio, nombre_ruta),
+    CONSTRAINT fk_adscrito_guia
+        FOREIGN KEY (num_rtn, cod_licencia)
+        REFERENCES guia (num_rtn, cod_licencia)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
