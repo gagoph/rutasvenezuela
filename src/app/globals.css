@@ -1,26 +1,127 @@
-@import "tailwindcss";
+/* Diseño de RutasVenezuela: colores, tipografía y formas (docs/02_diseno.md de los mockups). */
+@import 'tailwindcss';
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
+/* Familias tipográficas: Geist (cargada con next/font en layout.js), mono para códigos */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  /* Escala tipográfica (docs/02_diseno.md): 12 · 14 · 16 · 20 · 28 · 36 */
+  --text-ayuda: 0.75rem;
+  --text-ayuda--line-height: 1.0rem;
+  --text-cuerpo: 0.875rem;
+  --text-cuerpo--line-height: 1.375rem;
+  --text-campo: 1rem;
+  --text-campo--line-height: 1.5rem;
+  --text-seccion: 1.25rem;
+  --text-seccion--line-height: 1.75rem;
+  --text-seccion--font-weight: 600;
+  --text-pantalla: 1.75rem;
+  --text-pantalla--line-height: 2.125rem;
+  --text-pantalla--font-weight: 650;
+  --text-cifra: 2.25rem;
+  --text-cifra--line-height: 2.5rem;
+  --text-cifra--font-weight: 650;
+
+  /* Neutros */
+  --color-fondo: #faf7f2;
+  --color-superficie: #ffffff;
+  --color-borde: #e7e1d7;
+  --color-borde-fuerte: #cfc7ba;
+  --color-texto: #2b2a28;
+  --color-texto-suave: #6b6760;
+
+  /* Primario · verde selva */
+  --color-primario-50: #eff8f4;
+  --color-primario-100: #d9eee4;
+  --color-primario-200: #b4dcca;
+  --color-primario-300: #86c3a9;
+  --color-primario-400: #52a283;
+  --color-primario-500: #2f8765;
+  --color-primario-600: #1f6f50;
+  --color-primario-700: #195a42;
+  --color-primario-800: #154735;
+  --color-primario-900: #0f3125;
+  --color-primario: #1f6f50;
+
+  /* Secundario · azul Caribe (texto blanco sobre 600 roza AA: usar 700 en botones) */
+  --color-secundario-50: #eef7fb;
+  --color-secundario-100: #d6ecf5;
+  --color-secundario-200: #aedaea;
+  --color-secundario-300: #7bc0d9;
+  --color-secundario-400: #45a0c4;
+  --color-secundario-500: #2d93bb;
+  --color-secundario-600: #1c7fa6;
+  --color-secundario-700: #176888;
+  --color-secundario-800: #135370;
+  --color-secundario-900: #0e3c52;
+  --color-secundario: #1c7fa6;
+
+  /* Acento · ocre colonial (poco; para texto usar 700 o más) */
+  --color-acento-50: #fbf5ea;
+  --color-acento-100: #f6e8cf;
+  --color-acento-200: #edd0a0;
+  --color-acento-300: #e0b36c;
+  --color-acento-400: #d49c4d;
+  --color-acento-500: #c8893a;
+  --color-acento-600: #a96f2a;
+  --color-acento-700: #86561f;
+  --color-acento-800: #654019;
+  --color-acento-900: #432b12;
+  --color-acento: #c8893a;
+
+  /* Chips de estado: los pares fondo/texto se usan solo desde lib/estados.ts */
+  --color-verde-fondo: #e3f1ea;
+  --color-verde-texto: #1b5e43;
+  --color-ambar-fondo: #fbefd9;
+  --color-ambar-texto: #8a5a12;
+  --color-rojo-fondo: #fbe4e1;
+  --color-rojo-texto: #a3261b;
+  --color-gris-fondo: #eceae6;
+  --color-gris-texto: #5a5650;
+  --color-bajo-fondo: #e6eef3;
+  --color-bajo-texto: #2f5b73;
+
+  /* Forma */
+  --radius-suave: 0.5rem;
+  --radius-tarjeta: 0.75rem;
+  --shadow-tarjeta: 0 1px 2px rgb(43 42 40 / 0.05), 0 1px 3px rgb(43 42 40 / 0.04);
+  --shadow-panel: 0 8px 30px rgb(43 42 40 / 0.14);
+
+  /* Movimiento: solo transiciones cortas de estado */
+  --default-transition-duration: 160ms;
+}
+
+@layer base {
+  html {
+    background: var(--color-fondo);
+    color: var(--color-texto);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    margin: 0;
+    font-size: var(--text-cuerpo);
+    line-height: var(--text-cuerpo--line-height);
+    min-width: 1024px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-secundario-600);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  table {
+    font-variant-numeric: tabular-nums;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
