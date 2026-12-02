@@ -156,3 +156,83 @@ CREATE TABLE adscrito (
         REFERENCES guia (num_rtn, cod_licencia)
         ON UPDATE CASCADE ON DELETE CASCADE
 );
+
+-- ---------------------------------------------
+-- Relación 8: COMERCIO
+-- Ubicación planarizada; localizado_en (1,1) hacia TRAMO propagada.
+-- La FK hacia TRAMO (bloque de Andrés) va en 04_fk_entre_bloques.sql
+-- ---------------------------------------------
+CREATE TABLE comercio (
+    rif               VARCHAR(15)   NOT NULL,
+    razon_social      VARCHAR(150)  NOT NULL,
+    categoria_com     VARCHAR(60)   NOT NULL,  -- lista abierta (Decisión 42)
+    aforo             INTEGER       NOT NULL,
+    num_permiso_san   VARCHAR(30)   NOT NULL,
+    cuenta_bancaria   VARCHAR(20)   NOT NULL,
+    latitud           NUMERIC(9,6)  NOT NULL,
+    longitud          NUMERIC(9,6)  NOT NULL,
+    elevacion         NUMERIC(7,2)  NOT NULL,  -- metros sobre el nivel del mar
+    cod_via           INTEGER       NOT NULL,
+    num_tramo         INTEGER       NOT NULL,
+    distancia_inicio  NUMERIC(10,2) NOT NULL,  -- metros desde el nodo inicial del tramo
+    id_usuario        INTEGER       NOT NULL,
+    CONSTRAINT pk_comercio PRIMARY KEY (rif),
+    CONSTRAINT fk_comercio_usuario FOREIGN KEY (id_usuario)
+        REFERENCES usuario (id_usuario),
+    -- Restricción 15: razón social y permiso sanitario no se repiten (claves alternas)
+    CONSTRAINT uq_comercio_razon_social UNIQUE (razon_social),
+    CONSTRAINT uq_comercio_num_permiso_san UNIQUE (num_permiso_san),
+    -- Restricción 30: dos comercios no comparten id_usuario (clave alterna)
+    CONSTRAINT uq_comercio_id_usuario UNIQUE (id_usuario),
+    -- Restricción 5
+    CONSTRAINT ck_comercio_aforo CHECK (aforo > 0),
+    -- Restricción 7
+    CONSTRAINT ck_comercio_latitud CHECK (latitud BETWEEN -90 AND 90),
+    CONSTRAINT ck_comercio_longitud CHECK (longitud BETWEEN -180 AND 180),
+    -- Restricción 14 (parte de la fila: no negativa; el tope con la longitud
+    -- del tramo compara otra tabla y va en un trigger de 07_logica_hector.sql)
+    CONSTRAINT ck_comercio_distancia_inicio CHECK (distancia_inicio >= 0)
+);
+
+-- ---------------------------------------------
+-- Relación 9: HORARIO_COMERCIO
+-- Atributo multivaluado compuesto horario de COMERCIO
+-- ---------------------------------------------
+CREATE TABLE horario_comercio (
+    rif         VARCHAR(15)  NOT NULL,
+    dia_semana  VARCHAR(10)  NOT NULL,
+    hora_apert  TIME         NOT NULL,
+    hora_cierr  TIME         NOT NULL,
+    CONSTRAINT pk_horario_comercio PRIMARY KEY (rif, dia_semana, hora_apert),
+    CONSTRAINT fk_horario_comercio_comercio FOREIGN KEY (rif)
+        REFERENCES comercio (rif)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    -- Restricción 6
+    CONSTRAINT ck_horario_comercio_dia_semana
+        CHECK (dia_semana IN ('lunes', 'martes', 'miércoles', 'jueves',
+                              'viernes', 'sábado', 'domingo')),
+    -- Restricción 12
+    CONSTRAINT ck_horario_comercio_horas CHECK (hora_apert < hora_cierr)
+);
+
+-- ---------------------------------------------
+-- Relación 10: INSTITUCION
+-- ---------------------------------------------
+CREATE TABLE institucion (
+    rif                        VARCHAR(15)   NOT NULL,
+    denominacion_oficial       VARCHAR(150)  NOT NULL,
+    nivel_competencia          VARCHAR(12)   NOT NULL,
+    nombre_funcionario_enlace  VARCHAR(120)  NOT NULL,
+    decreto_adscripcion        VARCHAR(150)  NOT NULL,
+    id_usuario                 INTEGER       NOT NULL,
+    CONSTRAINT pk_institucion PRIMARY KEY (rif),
+    CONSTRAINT fk_institucion_usuario FOREIGN KEY (id_usuario)
+        REFERENCES usuario (id_usuario),
+    -- Restricción 15: la denominación oficial no se repite (clave alterna)
+    CONSTRAINT uq_institucion_denominacion_oficial UNIQUE (denominacion_oficial),
+    -- Restricción 30: dos instituciones no comparten id_usuario (clave alterna)
+    CONSTRAINT uq_institucion_id_usuario UNIQUE (id_usuario),
+    -- Restricción 8
+    CONSTRAINT ck_institucion_nivel_competencia
+        CHECK (nivel_competencia IN ('nacional', 'estadal', 'municipal', 'parroquial'))
+);
