@@ -531,3 +531,56 @@ BEGIN
     UPDATE usuario SET contrasena = p_nueva WHERE id_usuario = p_id_usuario;
 END;
 $$;
+
+-- =============================================
+-- Paso 6: Ubicación del comercio en su tramo (Restricción 14)
+-- =============================================
+-- Usa la tabla tramo de Andrés (Bloque 3): cod_via, num_tramo y longitud (en metros,
+-- la misma unidad que comercio.distancia_inicio). El mínimo (>= 0) ya es un CHECK en 03.
+
+-- R14. La distancia desde el inicio del tramo de todo comercio está entre 0 y la longitud del tramo.
+-- Lado 1: al guardar un comercio o moverlo a otro tramo u otra distancia.
+CREATE OR REPLACE FUNCTION fn_trg_comercio_distancia_tramo()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_longitud NUMERIC;
+BEGIN
+    SELECT t.longitud INTO v_longitud
+    FROM tramo t
+    WHERE t.cod_via = NEW.cod_via AND t.num_tramo = NEW.num_tramo;
+
+    -- Si el tramo no existe, no se revisa aquí: la FK fk_comercio_tramo da su propio error.
+    IF v_longitud IS NOT NULL AND NEW.distancia_inicio > v_longitud THEN
+        RAISE EXCEPTION 'El comercio % está a % m del inicio del tramo %-%, pero el tramo solo mide % m.',
+            NEW.rif, NEW.distancia_inicio, NEW.cod_via, NEW.num_tramo, v_longitud;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_comercio_distancia_tramo
+    BEFORE INSERT OR UPDATE OF cod_via, num_tramo, distancia_inicio ON comercio
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_comercio_distancia_tramo();
+
+-- Lado 2: al acortar un tramo que ya tiene comercios. El trigger está sobre la tabla
+-- de Andrés, pero es de Héctor porque protege la Restricción 14 de su bloque.
+CREATE OR REPLACE FUNCTION fn_trg_tramo_longitud_comercios()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_mas_lejos NUMERIC;
+BEGIN
+    SELECT MAX(c.distancia_inicio) INTO v_mas_lejos
+    FROM comercio c
+    WHERE c.cod_via = NEW.cod_via AND c.num_tramo = NEW.num_tramo;
+
+    IF v_mas_lejos IS NOT NULL AND NEW.longitud < v_mas_lejos THEN
+        RAISE EXCEPTION 'El tramo %-% no puede medir % m: tiene un comercio a % m de su inicio.',
+            NEW.cod_via, NEW.num_tramo, NEW.longitud, v_mas_lejos;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_tramo_longitud_comercios
+    BEFORE UPDATE OF longitud ON tramo
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_tramo_longitud_comercios();
