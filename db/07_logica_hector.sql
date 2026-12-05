@@ -424,3 +424,110 @@ CREATE CONSTRAINT TRIGGER trg_institucion_deja_usuario
     AFTER DELETE OR UPDATE OF id_usuario ON institucion
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+-- =============================================
+-- Paso 5: Inicio de sesión y contraseñas (CRUD-16)
+-- =============================================
+-- pgcrypto da crypt() y gen_salt() para guardar las contraseñas cifradas con bcrypt.
+-- En Supabase ya está instalada en el esquema "extensions"; en una base nueva se instala ahí.
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+
+-- La contraseña nunca se guarda tal cual: al crear un usuario o cambiar su contraseña,
+-- este trigger la reemplaza por su hash bcrypt. La app y los scripts mandan el texto normal.
+CREATE OR REPLACE FUNCTION fn_trg_usuario_cifrar_contrasena()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'INSERT' OR NEW.contrasena IS DISTINCT FROM OLD.contrasena THEN
+        IF NEW.contrasena IS NULL OR length(NEW.contrasena) = 0 THEN
+            RAISE EXCEPTION 'La contraseña no puede estar vacía.';
+        END IF;
+        NEW.contrasena := extensions.crypt(NEW.contrasena, extensions.gen_salt('bf'));
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_usuario_cifrar_contrasena
+    BEFORE INSERT OR UPDATE OF contrasena ON usuario
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_cifrar_contrasena();
+
+-- Inicio de sesión de los cuatro actores. Cada uno se identifica con la clave de su actor:
+--   'visitante'   → p_id1 = tipo de documento, p_id2 = número de documento
+--   'guia'        → p_id1 = RTN,               p_id2 = código de licencia
+--   'comercio'    → p_id1 = RIF                (p_id2 no se usa)
+--   'institucion' → p_id1 = RIF                (p_id2 no se usa)
+-- Devuelve una fila (id_usuario, rol, nombre) si los datos son correctos, o ninguna si no.
+-- No dice qué falló (identificador o contraseña) para no dar pistas.
+-- SECURITY DEFINER: se ejecuta con los permisos de su dueño, así el usuario de la app
+-- puede iniciar sesión sin tener permiso para leer la columna contrasena (ver 08).
+CREATE OR REPLACE FUNCTION fn_login(
+    p_tipo        VARCHAR,
+    p_id1         VARCHAR,
+    p_id2         VARCHAR,
+    p_contrasena  TEXT
+)
+RETURNS TABLE (id_usuario INTEGER, rol VARCHAR, nombre VARCHAR)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = rutas, extensions
+AS $$
+#variable_conflict use_column
+BEGIN
+    IF p_tipo = 'visitante' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'visitante'::VARCHAR, (v.nombres || ' ' || v.apellidos)::VARCHAR
+        FROM visitante v JOIN usuario u ON u.id_usuario = v.id_usuario
+        WHERE v.tipo_documento = p_id1 AND v.num_documento = p_id2
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSIF p_tipo = 'guia' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'guia'::VARCHAR, (g.nombres || ' ' || g.apellidos)::VARCHAR
+        FROM guia g JOIN usuario u ON u.id_usuario = g.id_usuario
+        WHERE g.num_rtn = p_id1 AND g.cod_licencia = p_id2
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSIF p_tipo = 'comercio' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'comercio'::VARCHAR, c.razon_social::VARCHAR
+        FROM comercio c JOIN usuario u ON u.id_usuario = c.id_usuario
+        WHERE c.rif = p_id1
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSIF p_tipo = 'institucion' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'institucion'::VARCHAR, i.denominacion_oficial::VARCHAR
+        FROM institucion i JOIN usuario u ON u.id_usuario = i.id_usuario
+        WHERE i.rif = p_id1
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSE
+        RAISE EXCEPTION 'Tipo de usuario no válido: %. Use visitante, guia, comercio o institucion.', p_tipo;
+    END IF;
+END;
+$$;
+
+-- Cambio de contraseña desde "Mi perfil": primero comprueba la contraseña actual.
+-- La nueva se cifra sola con trg_usuario_cifrar_contrasena.
+CREATE OR REPLACE PROCEDURE sp_cambiar_contrasena(
+    p_id_usuario  INTEGER,
+    p_actual      TEXT,
+    p_nueva       TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = rutas, extensions
+AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM usuario u
+        WHERE u.id_usuario = p_id_usuario
+          AND u.contrasena = crypt(p_actual, u.contrasena)
+    ) THEN
+        RAISE EXCEPTION 'La contraseña actual no es correcta.';
+    END IF;
+
+    UPDATE usuario SET contrasena = p_nueva WHERE id_usuario = p_id_usuario;
+END;
+$$;
