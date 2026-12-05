@@ -91,7 +91,12 @@ BEGIN
     FROM visitante
     WHERE tipo_documento = 'pasaporte' AND num_documento = 'C4F7K21';
 
-    CALL sp_cambiar_contrasena(v_id_usuario, 'Lukas2026', 'Berlin2026');
+    -- Si todavía no están cargados los datos de prueba, solo avisa y sigue.
+    IF v_id_usuario IS NULL THEN
+        RAISE NOTICE 'No existe el visitante C4F7K21 (¿faltan los datos de prueba?): se omite el cambio de contraseña.';
+    ELSE
+        CALL sp_cambiar_contrasena(v_id_usuario, 'Lukas2026', 'Berlin2026');
+    END IF;
 END;
 $$;
 
