@@ -172,3 +172,84 @@ RETURNS TABLE (
       AND CURRENT_DATE > fn_fecha_limite_incidencia(i.num_reporte, i.fecha_estimada_resolucion)
     ORDER BY i.num_reporte;
 $$ LANGUAGE sql STABLE;
+
+-- =============================================
+-- Paso 3: Evaluaciones (Restricción 27)
+-- =============================================
+
+-- R27. Toda evaluación de un recorrido corresponde a un recorrido completado, y la fecha
+-- de emisión de toda evaluación no es anterior al día en que se completó el recorrido
+-- o se registró la visita.
+-- Lado 1: al guardar una evaluación. El CHECK de R26 ya garantiza que es de un
+-- recorrido o de una visita, nunca de los dos.
+CREATE OR REPLACE FUNCTION fn_trg_evaluacion_fecha()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_fin    TIMESTAMP;
+    v_existe BOOLEAN;
+BEGIN
+    IF NEW.num_doc_rec IS NOT NULL THEN
+        -- Evaluación de un recorrido
+        SELECT TRUE, r.fecha_hora_fin INTO v_existe, v_fin
+        FROM recorrido r
+        WHERE r.tipo_documento = NEW.tipo_doc_rec
+          AND r.num_documento = NEW.num_doc_rec
+          AND r.fecha_hora_inicio = NEW.fecha_hora_ini_rec;
+
+        -- Si el recorrido no existe, no se revisa aquí: la FK da su propio error.
+        IF v_existe THEN
+            IF v_fin IS NULL THEN
+                RAISE EXCEPTION 'Solo se puede evaluar un recorrido completado; el recorrido iniciado el % no tiene fecha de fin.',
+                    NEW.fecha_hora_ini_rec;
+            END IF;
+            IF NEW.fecha_emision < CAST(v_fin AS DATE) THEN
+                RAISE EXCEPTION 'La evaluación (%) no puede ser anterior al día en que terminó el recorrido (%).',
+                    NEW.fecha_emision, CAST(v_fin AS DATE);
+            END IF;
+        END IF;
+    ELSE
+        -- Evaluación de una visita: fecha_hora_vis es la misma fecha de la visita (parte de su clave)
+        IF NEW.fecha_emision < CAST(NEW.fecha_hora_vis AS DATE) THEN
+            RAISE EXCEPTION 'La evaluación (%) no puede ser anterior al día de la visita (%).',
+                NEW.fecha_emision, CAST(NEW.fecha_hora_vis AS DATE);
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_evaluacion_fecha
+    BEFORE INSERT OR UPDATE ON evaluacion
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_evaluacion_fecha();
+
+-- Lado 2: al cambiar la hora de fin de un recorrido que ya fue evaluado.
+-- Si cambia la fecha de una visita, el ON UPDATE CASCADE actualiza la evaluación
+-- y eso vuelve a ejecutar trg_evaluacion_fecha.
+CREATE OR REPLACE FUNCTION fn_trg_recorrido_fin_evaluado()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_emision DATE;
+BEGIN
+    SELECT e.fecha_emision INTO v_emision
+    FROM evaluacion e
+    WHERE e.tipo_doc_rec = NEW.tipo_documento
+      AND e.num_doc_rec = NEW.num_documento
+      AND e.fecha_hora_ini_rec = NEW.fecha_hora_inicio;
+
+    IF v_emision IS NOT NULL THEN
+        IF NEW.fecha_hora_fin IS NULL THEN
+            RAISE EXCEPTION 'El recorrido iniciado el % ya fue evaluado; no se puede quitar su fecha de fin.',
+                NEW.fecha_hora_inicio;
+        END IF;
+        IF CAST(NEW.fecha_hora_fin AS DATE) > v_emision THEN
+            RAISE EXCEPTION 'El recorrido iniciado el % fue evaluado el %; no puede terminar después (%).',
+                NEW.fecha_hora_inicio, v_emision, CAST(NEW.fecha_hora_fin AS DATE);
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_recorrido_fin_evaluado
+    BEFORE UPDATE OF fecha_hora_fin ON recorrido
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_recorrido_fin_evaluado();
