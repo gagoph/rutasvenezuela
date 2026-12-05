@@ -253,3 +253,174 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_recorrido_fin_evaluado
     BEFORE UPDATE OF fecha_hora_fin ON recorrido
     FOR EACH ROW EXECUTE FUNCTION fn_trg_recorrido_fin_evaluado();
+
+-- =============================================
+-- Paso 4: Participación total y categorización de USUARIO (Restricciones 28 y 29)
+-- =============================================
+-- Varias de estas reglas no se pueden revisar fila por fila: el guía se guarda antes
+-- que sus idiomas (la FK lo exige), y el usuario antes que su actor.
+-- Por eso usan CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED: se revisan al
+-- final de la transacción (COMMIT). Si algo falta, se deshace toda la transacción.
+-- Consecuencia: la app (y los scripts de datos) guardan un actor y sus partes
+-- dentro de una misma transacción (BEGIN ... COMMIT).
+
+-- R28 (guía). Todo guía domina al menos un idioma y tiene al menos una especialidad.
+CREATE OR REPLACE FUNCTION fn_trg_guia_completo()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_rtn      VARCHAR;
+    v_licencia VARCHAR;
+BEGIN
+    -- Al crear un guía se revisa el nuevo; al borrar o cambiar un idioma o una
+    -- especialidad se revisa el guía al que pertenecía.
+    IF TG_TABLE_NAME = 'guia' THEN
+        v_rtn := NEW.num_rtn;  v_licencia := NEW.cod_licencia;
+    ELSE
+        v_rtn := OLD.num_rtn;  v_licencia := OLD.cod_licencia;
+    END IF;
+
+    -- Si el guía ya no existe (se borró completo), no hay nada que revisar.
+    IF EXISTS (SELECT 1 FROM guia g WHERE g.num_rtn = v_rtn AND g.cod_licencia = v_licencia) THEN
+        IF NOT EXISTS (SELECT 1 FROM idioma_guia d
+                       WHERE d.num_rtn = v_rtn AND d.cod_licencia = v_licencia) THEN
+            RAISE EXCEPTION 'El guía % (licencia %) debe dominar al menos un idioma.', v_rtn, v_licencia;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM especialidad_guia e
+                       WHERE e.num_rtn = v_rtn AND e.cod_licencia = v_licencia) THEN
+            RAISE EXCEPTION 'El guía % (licencia %) debe tener al menos una especialidad.', v_rtn, v_licencia;
+        END IF;
+    END IF;
+    RETURN NULL;  -- En un trigger AFTER el valor devuelto no se usa
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_guia_completo
+    AFTER INSERT ON guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_guia_completo();
+
+CREATE CONSTRAINT TRIGGER trg_idioma_guia_minimo
+    AFTER DELETE OR UPDATE ON idioma_guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_guia_completo();
+
+CREATE CONSTRAINT TRIGGER trg_especialidad_guia_minimo
+    AFTER DELETE OR UPDATE ON especialidad_guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_guia_completo();
+
+-- R28 (comercio). Todo comercio tiene al menos un horario comercial de atención.
+CREATE OR REPLACE FUNCTION fn_trg_comercio_con_horario()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_rif VARCHAR;
+BEGIN
+    IF TG_TABLE_NAME = 'comercio' THEN
+        v_rif := NEW.rif;
+    ELSE
+        v_rif := OLD.rif;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM comercio c WHERE c.rif = v_rif)
+       AND NOT EXISTS (SELECT 1 FROM horario_comercio h WHERE h.rif = v_rif) THEN
+        RAISE EXCEPTION 'El comercio % debe tener al menos un horario de atención.', v_rif;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_comercio_con_horario
+    AFTER INSERT ON comercio
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_comercio_con_horario();
+
+CREATE CONSTRAINT TRIGGER trg_horario_comercio_minimo
+    AFTER DELETE OR UPDATE ON horario_comercio
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_comercio_con_horario();
+
+-- R29 (disjunta). Un usuario no puede ser dos tipos de actor a la vez.
+-- Que dos actores del mismo tipo no compartan usuario ya lo garantiza el UNIQUE (R30).
+-- Se revisa en el momento (BEFORE): no hace falta esperar al final.
+CREATE OR REPLACE FUNCTION fn_trg_usuario_un_solo_actor()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF (TG_TABLE_NAME <> 'visitante'   AND EXISTS (SELECT 1 FROM visitante   WHERE id_usuario = NEW.id_usuario))
+    OR (TG_TABLE_NAME <> 'guia'        AND EXISTS (SELECT 1 FROM guia        WHERE id_usuario = NEW.id_usuario))
+    OR (TG_TABLE_NAME <> 'comercio'    AND EXISTS (SELECT 1 FROM comercio    WHERE id_usuario = NEW.id_usuario))
+    OR (TG_TABLE_NAME <> 'institucion' AND EXISTS (SELECT 1 FROM institucion WHERE id_usuario = NEW.id_usuario))
+    THEN
+        RAISE EXCEPTION 'El usuario % ya pertenece a otro tipo de actor; cada usuario es un solo actor.',
+            NEW.id_usuario;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_visitante_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON visitante
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+CREATE TRIGGER trg_guia_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON guia
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+CREATE TRIGGER trg_comercio_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON comercio
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+CREATE TRIGGER trg_institucion_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON institucion
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+-- R29 (total). Todo usuario corresponde a un actor.
+-- Se revisa al final de la transacción: al crear un usuario (su actor se guarda después)
+-- y al borrar un actor o cambiarle el usuario (el usuario viejo no puede quedar suelto).
+CREATE OR REPLACE FUNCTION fn_trg_usuario_con_actor()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_id INTEGER;
+BEGIN
+    IF TG_TABLE_NAME = 'usuario' THEN
+        v_id := NEW.id_usuario;
+    ELSE
+        v_id := OLD.id_usuario;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM usuario u WHERE u.id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM visitante   WHERE id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM guia        WHERE id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM comercio    WHERE id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM institucion WHERE id_usuario = v_id)
+    THEN
+        RAISE EXCEPTION 'El usuario % no corresponde a ningún actor. Al borrar un actor, borre también su usuario.',
+            v_id;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_usuario_con_actor
+    AFTER INSERT ON usuario
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_visitante_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON visitante
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_guia_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_comercio_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON comercio
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_institucion_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON institucion
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
