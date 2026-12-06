@@ -45,6 +45,33 @@ DROP TABLE IF EXISTS dinamica CASCADE;
 DROP TABLE IF EXISTS fija CASCADE;
 DROP TABLE IF EXISTS ruta CASCADE;
 
+-- Vistas, funciones y procedimientos del bloque 3 (las vistas ya caen con las tablas; se listan por claridad)
+DROP VIEW IF EXISTS vw_reporte_rendimiento_comercial;
+DROP VIEW IF EXISTS vw_reporte_infraestructura;
+DROP VIEW IF EXISTS vw_desnivel_tramo;
+DROP PROCEDURE IF EXISTS sp_mover_paso;
+DROP FUNCTION IF EXISTS fn_agenda_cultural;
+DROP FUNCTION IF EXISTS fn_recomendar_rutas;
+DROP FUNCTION IF EXISTS fn_paradas_en_ruta;
+DROP FUNCTION IF EXISTS fn_servicios_en_ruta;
+DROP FUNCTION IF EXISTS fn_hito_disponible;
+DROP FUNCTION IF EXISTS fn_dia_semana;
+DROP FUNCTION IF EXISTS fn_verificar_nodo_usado CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_nodo_en_tramo CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_ruta_minimo_pasos CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_ruta_fija_o_dinamica CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_dinamica_minimo_preferencia CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_tramo_minimo_modo CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_via_minimo_tramo CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_hito_con_acceso CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_paso_ruta_origen CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_paso_ruta_sin_huecos CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_tramo_longitud CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_distancia_en_tramo CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_tramo_cierre_paradas CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_parada_tramo_cerrado CASCADE;
+DROP FUNCTION IF EXISTS fn_trg_tramo_correlativo CASCADE;
+
 -- =============================================
 -- Autor: Samuel Sangroni (C.I. 30.849.206)
 -- Bloque 2: Territorio, Hitos, Realidad Aumentada, Experiencias y Credenciales
