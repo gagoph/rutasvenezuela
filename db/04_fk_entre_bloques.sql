@@ -60,12 +60,43 @@ ALTER TABLE experiencia ADD CONSTRAINT fk_experiencia_ruta
 -- Contenido: FK de mis tablas hacia otros bloques
 -- =============================================
 
+-- RUTA nace en un municipio (relación origen) — tabla MUNICIPIO de Samuel
+ALTER TABLE ruta ADD CONSTRAINT fk_ruta_municipio
+    FOREIGN KEY (nombre_estado, nombre_municipio)
+    REFERENCES municipio (nombre_estado, nombre_municipio);
+
+-- DINAMICA la crea un visitante (relación crea) — tabla VISITANTE de Héctor
+ALTER TABLE dinamica ADD CONSTRAINT fk_dinamica_visitante
+    FOREIGN KEY (tipo_doc_creador, num_doc_creador)
+    REFERENCES visitante (tipo_documento, num_documento);
+
+-- CLASIFICA_RUTA usa el catálogo de categorías de los hitos — tabla CATEGORIA de Samuel
+ALTER TABLE clasifica_ruta ADD CONSTRAINT fk_clasifica_ruta_categoria
+    FOREIGN KEY (nombre_categoria)
+    REFERENCES categoria (nombre_categoria);
+
+-- PASO_RUTA puede pasar por un hito (relación pasa_por_hito) — tabla HITO de Samuel
+ALTER TABLE paso_ruta ADD CONSTRAINT fk_paso_ruta_hito
+    FOREIGN KEY (estado_hito, municipio_hito, parroquia_hito, nombre_hito)
+    REFERENCES hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito);
+
+-- ACCEDE_POR: acceso de un hito a la red de vías — tabla HITO de Samuel
+ALTER TABLE accede_por ADD CONSTRAINT fk_accede_por_hito
+    FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
+    REFERENCES hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
+    ON DELETE CASCADE;
+
+-- CERCANA_A: hitos cercanos a una parada — tabla HITO de Samuel
+ALTER TABLE cercana_a ADD CONSTRAINT fk_cercana_a_hito
+    FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
+    REFERENCES hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
+    ON DELETE CASCADE;
+
 -- =============================================
 -- Autor: Héctor Gago (C.I. 31.065.384)
 -- Bloque 1: Actores, Incidencias, Recorridos, Visitas y Evaluaciones
 -- Contenido: FK de mis tablas hacia otros bloques
 -- =============================================
-
 -- Todas con ON UPDATE CASCADE: si se renombra una ruta o un hito, o cambia la clave
 -- de un tramo, mis tablas se actualizan solas.
 
