@@ -7,3 +7,580 @@ SET search_path TO rutas;
 
 -- Nombres: fn_<qué_hace>, sp_<qué_hace>, trg_<tabla>_<acción> (función del trigger: fn_trg_<tabla>_<acción>).
 -- Mensajes de error claros en español: RAISE EXCEPTION '...';
+
+-- =============================================
+-- Paso 1: Comercios e instituciones (Restricciones 13 y 16)
+-- =============================================
+
+-- R13. Dos horarios distintos de un mismo comercio en el mismo día no pueden solaparse.
+-- Dos horarios se cruzan si cada uno empieza antes de que el otro termine.
+-- Si uno cierra justo cuando el otro abre (12:00 y 12:00), no se cruzan.
+CREATE OR REPLACE FUNCTION fn_trg_horario_comercio_solape()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM horario_comercio h
+        WHERE h.rif = NEW.rif
+          AND h.dia_semana = NEW.dia_semana
+          AND h.hora_apert < NEW.hora_cierr
+          AND NEW.hora_apert < h.hora_cierr
+          -- Al modificar, no se compara el horario consigo mismo (su versión vieja)
+          AND (TG_OP = 'INSERT'
+               OR (h.rif, h.dia_semana, h.hora_apert)
+                  IS DISTINCT FROM (OLD.rif, OLD.dia_semana, OLD.hora_apert))
+    ) THEN
+        RAISE EXCEPTION 'El horario de % a % se solapa con otro horario del comercio % el %.',
+            NEW.hora_apert, NEW.hora_cierr, NEW.rif, NEW.dia_semana;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_horario_comercio_solape
+    BEFORE INSERT OR UPDATE ON horario_comercio
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_horario_comercio_solape();
+
+-- R16. Ningún comercio tiene el mismo RIF que una institución.
+-- Se revisa desde los dos lados: al guardar un comercio y al guardar una institución.
+CREATE OR REPLACE FUNCTION fn_trg_comercio_rif_unico()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM institucion i WHERE i.rif = NEW.rif) THEN
+        RAISE EXCEPTION 'El RIF % ya pertenece a una institución; un comercio no puede usarlo.', NEW.rif;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_comercio_rif_unico
+    BEFORE INSERT OR UPDATE OF rif ON comercio
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_comercio_rif_unico();
+
+CREATE OR REPLACE FUNCTION fn_trg_institucion_rif_unico()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM comercio c WHERE c.rif = NEW.rif) THEN
+        RAISE EXCEPTION 'El RIF % ya pertenece a un comercio; una institución no puede usarlo.', NEW.rif;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_institucion_rif_unico
+    BEFORE INSERT OR UPDATE OF rif ON institucion
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_institucion_rif_unico();
+
+-- =============================================
+-- Paso 2: Incidencias (Restricciones 18 y 24)
+-- =============================================
+
+-- R18. Toda prórroga de una incidencia fija una fecha posterior
+-- a la fecha estimada de resolución original.
+-- Lado 1: al guardar una prórroga.
+CREATE OR REPLACE FUNCTION fn_trg_prorroga_incidencia_fecha()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_fecha_original DATE;
+BEGIN
+    SELECT i.fecha_estimada_resolucion INTO v_fecha_original
+    FROM incidencia i
+    WHERE i.num_reporte = NEW.num_reporte;
+
+    -- Si la incidencia no existe, no se revisa aquí: la FK da su propio error.
+    IF v_fecha_original IS NOT NULL AND NEW.nueva_fecha <= v_fecha_original THEN
+        RAISE EXCEPTION 'La prórroga (%) debe ser posterior a la fecha estimada de resolución de la incidencia % (%).',
+            NEW.nueva_fecha, NEW.num_reporte, v_fecha_original;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_prorroga_incidencia_fecha
+    BEFORE INSERT OR UPDATE ON prorroga_incidencia
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_prorroga_incidencia_fecha();
+
+-- Lado 2: al cambiar la fecha estimada de una incidencia que ya tiene prórrogas.
+CREATE OR REPLACE FUNCTION fn_trg_incidencia_fecha_vs_prorroga()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_primera_prorroga DATE;
+BEGIN
+    SELECT MIN(p.nueva_fecha) INTO v_primera_prorroga
+    FROM prorroga_incidencia p
+    WHERE p.num_reporte = NEW.num_reporte;
+
+    IF v_primera_prorroga IS NOT NULL
+       AND NEW.fecha_estimada_resolucion >= v_primera_prorroga THEN
+        RAISE EXCEPTION 'La fecha estimada de resolución (%) debe ser anterior a todas las prórrogas de la incidencia % (la primera es %).',
+            NEW.fecha_estimada_resolucion, NEW.num_reporte, v_primera_prorroga;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_incidencia_fecha_vs_prorroga
+    BEFORE UPDATE OF fecha_estimada_resolucion ON incidencia
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_incidencia_fecha_vs_prorroga();
+
+-- R24. Una incidencia solo puede estar activa si no se ha superado su fecha estimada
+-- de resolución o la fecha de alguna de sus prórrogas.
+-- La fecha límite real es la mayor entre la fecha estimada y todas las prórrogas.
+CREATE OR REPLACE FUNCTION fn_fecha_limite_incidencia(p_num_reporte INTEGER, p_fecha_estimada DATE)
+RETURNS DATE AS $$
+    SELECT GREATEST(p_fecha_estimada, MAX(p.nueva_fecha))
+    FROM prorroga_incidencia p
+    WHERE p.num_reporte = p_num_reporte;
+$$ LANGUAGE sql STABLE;
+
+-- Un trigger solo se ejecuta cuando alguien escribe. Una incidencia activa que vence
+-- queda bloqueada: la institución solo puede darle una prórroga (otra tabla) o cerrarla.
+CREATE OR REPLACE FUNCTION fn_trg_incidencia_activa_vencida()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_fecha_limite DATE;
+BEGIN
+    IF NEW.estado = 'activo' THEN
+        v_fecha_limite := fn_fecha_limite_incidencia(NEW.num_reporte, NEW.fecha_estimada_resolucion);
+        IF CURRENT_DATE > v_fecha_limite THEN
+            RAISE EXCEPTION 'La incidencia % no puede estar activa: venció el % y no tiene prórroga vigente. Registre una prórroga o ciérrela.',
+                NEW.num_reporte, v_fecha_limite;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_incidencia_activa_vencida
+    BEFORE INSERT OR UPDATE ON incidencia
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_incidencia_activa_vencida();
+
+-- Lista las incidencias activas que ya vencieron, para avisar a las instituciones.
+CREATE OR REPLACE FUNCTION fn_incidencias_vencidas()
+RETURNS TABLE (
+    num_reporte   INTEGER,
+    severidad     VARCHAR,
+    fecha_limite  DATE,
+    dias_vencida  INTEGER
+) AS $$
+    SELECT i.num_reporte,
+           i.severidad,
+           fn_fecha_limite_incidencia(i.num_reporte, i.fecha_estimada_resolucion),
+           CURRENT_DATE - fn_fecha_limite_incidencia(i.num_reporte, i.fecha_estimada_resolucion)
+    FROM incidencia i
+    WHERE i.estado = 'activo'
+      AND CURRENT_DATE > fn_fecha_limite_incidencia(i.num_reporte, i.fecha_estimada_resolucion)
+    ORDER BY i.num_reporte;
+$$ LANGUAGE sql STABLE;
+
+-- =============================================
+-- Paso 3: Evaluaciones (Restricción 27)
+-- =============================================
+
+-- R27. Toda evaluación de un recorrido corresponde a un recorrido completado, y la fecha
+-- de emisión de toda evaluación no es anterior al día en que se completó el recorrido
+-- o se registró la visita.
+-- Lado 1: al guardar una evaluación. El CHECK de R26 ya garantiza que es de un
+-- recorrido o de una visita, nunca de los dos.
+CREATE OR REPLACE FUNCTION fn_trg_evaluacion_fecha()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_fin    TIMESTAMP;
+    v_existe BOOLEAN;
+BEGIN
+    IF NEW.num_doc_rec IS NOT NULL THEN
+        -- Evaluación de un recorrido
+        SELECT TRUE, r.fecha_hora_fin INTO v_existe, v_fin
+        FROM recorrido r
+        WHERE r.tipo_documento = NEW.tipo_doc_rec
+          AND r.num_documento = NEW.num_doc_rec
+          AND r.fecha_hora_inicio = NEW.fecha_hora_ini_rec;
+
+        -- Si el recorrido no existe, no se revisa aquí: la FK da su propio error.
+        IF v_existe THEN
+            IF v_fin IS NULL THEN
+                RAISE EXCEPTION 'Solo se puede evaluar un recorrido completado; el recorrido iniciado el % no tiene fecha de fin.',
+                    NEW.fecha_hora_ini_rec;
+            END IF;
+            IF NEW.fecha_emision < CAST(v_fin AS DATE) THEN
+                RAISE EXCEPTION 'La evaluación (%) no puede ser anterior al día en que terminó el recorrido (%).',
+                    NEW.fecha_emision, CAST(v_fin AS DATE);
+            END IF;
+        END IF;
+    ELSE
+        -- Evaluación de una visita: fecha_hora_vis es la misma fecha de la visita (parte de su clave)
+        IF NEW.fecha_emision < CAST(NEW.fecha_hora_vis AS DATE) THEN
+            RAISE EXCEPTION 'La evaluación (%) no puede ser anterior al día de la visita (%).',
+                NEW.fecha_emision, CAST(NEW.fecha_hora_vis AS DATE);
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_evaluacion_fecha
+    BEFORE INSERT OR UPDATE ON evaluacion
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_evaluacion_fecha();
+
+-- Lado 2: al cambiar la hora de fin de un recorrido que ya fue evaluado.
+-- Si cambia la fecha de una visita, el ON UPDATE CASCADE actualiza la evaluación
+-- y eso vuelve a ejecutar trg_evaluacion_fecha.
+CREATE OR REPLACE FUNCTION fn_trg_recorrido_fin_evaluado()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_emision DATE;
+BEGIN
+    SELECT e.fecha_emision INTO v_emision
+    FROM evaluacion e
+    WHERE e.tipo_doc_rec = NEW.tipo_documento
+      AND e.num_doc_rec = NEW.num_documento
+      AND e.fecha_hora_ini_rec = NEW.fecha_hora_inicio;
+
+    IF v_emision IS NOT NULL THEN
+        IF NEW.fecha_hora_fin IS NULL THEN
+            RAISE EXCEPTION 'El recorrido iniciado el % ya fue evaluado; no se puede quitar su fecha de fin.',
+                NEW.fecha_hora_inicio;
+        END IF;
+        IF CAST(NEW.fecha_hora_fin AS DATE) > v_emision THEN
+            RAISE EXCEPTION 'El recorrido iniciado el % fue evaluado el %; no puede terminar después (%).',
+                NEW.fecha_hora_inicio, v_emision, CAST(NEW.fecha_hora_fin AS DATE);
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_recorrido_fin_evaluado
+    BEFORE UPDATE OF fecha_hora_fin ON recorrido
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_recorrido_fin_evaluado();
+
+-- =============================================
+-- Paso 4: Participación total y categorización de USUARIO (Restricciones 28 y 29)
+-- =============================================
+-- Varias de estas reglas no se pueden revisar fila por fila: el guía se guarda antes
+-- que sus idiomas (la FK lo exige), y el usuario antes que su actor.
+-- Por eso usan CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED: se revisan al
+-- final de la transacción (COMMIT). Si algo falta, se deshace toda la transacción.
+-- Consecuencia: la app (y los scripts de datos) guardan un actor y sus partes
+-- dentro de una misma transacción (BEGIN ... COMMIT).
+
+-- R28 (guía). Todo guía domina al menos un idioma y tiene al menos una especialidad.
+CREATE OR REPLACE FUNCTION fn_trg_guia_completo()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_rtn      VARCHAR;
+    v_licencia VARCHAR;
+BEGIN
+    -- Al crear un guía se revisa el nuevo; al borrar o cambiar un idioma o una
+    -- especialidad se revisa el guía al que pertenecía.
+    IF TG_TABLE_NAME = 'guia' THEN
+        v_rtn := NEW.num_rtn;  v_licencia := NEW.cod_licencia;
+    ELSE
+        v_rtn := OLD.num_rtn;  v_licencia := OLD.cod_licencia;
+    END IF;
+
+    -- Si el guía ya no existe (se borró completo), no hay nada que revisar.
+    IF EXISTS (SELECT 1 FROM guia g WHERE g.num_rtn = v_rtn AND g.cod_licencia = v_licencia) THEN
+        IF NOT EXISTS (SELECT 1 FROM idioma_guia d
+                       WHERE d.num_rtn = v_rtn AND d.cod_licencia = v_licencia) THEN
+            RAISE EXCEPTION 'El guía % (licencia %) debe dominar al menos un idioma.', v_rtn, v_licencia;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM especialidad_guia e
+                       WHERE e.num_rtn = v_rtn AND e.cod_licencia = v_licencia) THEN
+            RAISE EXCEPTION 'El guía % (licencia %) debe tener al menos una especialidad.', v_rtn, v_licencia;
+        END IF;
+    END IF;
+    RETURN NULL;  -- En un trigger AFTER el valor devuelto no se usa
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_guia_completo
+    AFTER INSERT ON guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_guia_completo();
+
+CREATE CONSTRAINT TRIGGER trg_idioma_guia_minimo
+    AFTER DELETE OR UPDATE ON idioma_guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_guia_completo();
+
+CREATE CONSTRAINT TRIGGER trg_especialidad_guia_minimo
+    AFTER DELETE OR UPDATE ON especialidad_guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_guia_completo();
+
+-- R28 (comercio). Todo comercio tiene al menos un horario comercial de atención.
+CREATE OR REPLACE FUNCTION fn_trg_comercio_con_horario()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_rif VARCHAR;
+BEGIN
+    IF TG_TABLE_NAME = 'comercio' THEN
+        v_rif := NEW.rif;
+    ELSE
+        v_rif := OLD.rif;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM comercio c WHERE c.rif = v_rif)
+       AND NOT EXISTS (SELECT 1 FROM horario_comercio h WHERE h.rif = v_rif) THEN
+        RAISE EXCEPTION 'El comercio % debe tener al menos un horario de atención.', v_rif;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_comercio_con_horario
+    AFTER INSERT ON comercio
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_comercio_con_horario();
+
+CREATE CONSTRAINT TRIGGER trg_horario_comercio_minimo
+    AFTER DELETE OR UPDATE ON horario_comercio
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_comercio_con_horario();
+
+-- R29 (disjunta). Un usuario no puede ser dos tipos de actor a la vez.
+-- Que dos actores del mismo tipo no compartan usuario ya lo garantiza el UNIQUE (R30).
+-- Se revisa en el momento (BEFORE): no hace falta esperar al final.
+CREATE OR REPLACE FUNCTION fn_trg_usuario_un_solo_actor()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF (TG_TABLE_NAME <> 'visitante'   AND EXISTS (SELECT 1 FROM visitante   WHERE id_usuario = NEW.id_usuario))
+    OR (TG_TABLE_NAME <> 'guia'        AND EXISTS (SELECT 1 FROM guia        WHERE id_usuario = NEW.id_usuario))
+    OR (TG_TABLE_NAME <> 'comercio'    AND EXISTS (SELECT 1 FROM comercio    WHERE id_usuario = NEW.id_usuario))
+    OR (TG_TABLE_NAME <> 'institucion' AND EXISTS (SELECT 1 FROM institucion WHERE id_usuario = NEW.id_usuario))
+    THEN
+        RAISE EXCEPTION 'El usuario % ya pertenece a otro tipo de actor; cada usuario es un solo actor.',
+            NEW.id_usuario;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_visitante_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON visitante
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+CREATE TRIGGER trg_guia_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON guia
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+CREATE TRIGGER trg_comercio_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON comercio
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+CREATE TRIGGER trg_institucion_un_solo_actor
+    BEFORE INSERT OR UPDATE OF id_usuario ON institucion
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_un_solo_actor();
+
+-- R29 (total). Todo usuario corresponde a un actor.
+-- Se revisa al final de la transacción: al crear un usuario (su actor se guarda después)
+-- y al borrar un actor o cambiarle el usuario (el usuario viejo no puede quedar suelto).
+CREATE OR REPLACE FUNCTION fn_trg_usuario_con_actor()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_id INTEGER;
+BEGIN
+    IF TG_TABLE_NAME = 'usuario' THEN
+        v_id := NEW.id_usuario;
+    ELSE
+        v_id := OLD.id_usuario;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM usuario u WHERE u.id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM visitante   WHERE id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM guia        WHERE id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM comercio    WHERE id_usuario = v_id)
+       AND NOT EXISTS (SELECT 1 FROM institucion WHERE id_usuario = v_id)
+    THEN
+        RAISE EXCEPTION 'El usuario % no corresponde a ningún actor. Al borrar un actor, borre también su usuario.',
+            v_id;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_usuario_con_actor
+    AFTER INSERT ON usuario
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_visitante_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON visitante
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_guia_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON guia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_comercio_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON comercio
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+CREATE CONSTRAINT TRIGGER trg_institucion_deja_usuario
+    AFTER DELETE OR UPDATE OF id_usuario ON institucion
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_con_actor();
+
+-- =============================================
+-- Paso 5: Inicio de sesión y contraseñas (CRUD-16)
+-- =============================================
+-- pgcrypto da crypt() y gen_salt() para guardar las contraseñas cifradas con bcrypt.
+-- En Supabase ya está instalada en el esquema "extensions"; en una base nueva se instala ahí.
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+
+-- La contraseña nunca se guarda tal cual: al crear un usuario o cambiar su contraseña,
+-- este trigger la reemplaza por su hash bcrypt. La app y los scripts mandan el texto normal.
+CREATE OR REPLACE FUNCTION fn_trg_usuario_cifrar_contrasena()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'INSERT' OR NEW.contrasena IS DISTINCT FROM OLD.contrasena THEN
+        IF NEW.contrasena IS NULL OR length(NEW.contrasena) = 0 THEN
+            RAISE EXCEPTION 'La contraseña no puede estar vacía.';
+        END IF;
+        NEW.contrasena := extensions.crypt(NEW.contrasena, extensions.gen_salt('bf'));
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_usuario_cifrar_contrasena
+    BEFORE INSERT OR UPDATE OF contrasena ON usuario
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_usuario_cifrar_contrasena();
+
+-- Inicio de sesión de los cuatro actores. Cada uno se identifica con la clave de su actor:
+--   'visitante'   → p_id1 = tipo de documento, p_id2 = número de documento
+--   'guia'        → p_id1 = RTN,               p_id2 = código de licencia
+--   'comercio'    → p_id1 = RIF                (p_id2 no se usa)
+--   'institucion' → p_id1 = RIF                (p_id2 no se usa)
+-- Devuelve una fila (id_usuario, rol, nombre) si los datos son correctos, o ninguna si no.
+-- No dice qué falló (identificador o contraseña) para no dar pistas.
+-- SECURITY DEFINER: se ejecuta con los permisos de su dueño, así el usuario de la app
+-- puede iniciar sesión sin tener permiso para leer la columna contrasena (ver 08).
+CREATE OR REPLACE FUNCTION fn_login(
+    p_tipo        VARCHAR,
+    p_id1         VARCHAR,
+    p_id2         VARCHAR,
+    p_contrasena  TEXT
+)
+RETURNS TABLE (id_usuario INTEGER, rol VARCHAR, nombre VARCHAR)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = rutas, extensions
+AS $$
+#variable_conflict use_column
+BEGIN
+    IF p_tipo = 'visitante' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'visitante'::VARCHAR, (v.nombres || ' ' || v.apellidos)::VARCHAR
+        FROM visitante v JOIN usuario u ON u.id_usuario = v.id_usuario
+        WHERE v.tipo_documento = p_id1 AND v.num_documento = p_id2
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSIF p_tipo = 'guia' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'guia'::VARCHAR, (g.nombres || ' ' || g.apellidos)::VARCHAR
+        FROM guia g JOIN usuario u ON u.id_usuario = g.id_usuario
+        WHERE g.num_rtn = p_id1 AND g.cod_licencia = p_id2
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSIF p_tipo = 'comercio' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'comercio'::VARCHAR, c.razon_social::VARCHAR
+        FROM comercio c JOIN usuario u ON u.id_usuario = c.id_usuario
+        WHERE c.rif = p_id1
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSIF p_tipo = 'institucion' THEN
+        RETURN QUERY
+        SELECT u.id_usuario, 'institucion'::VARCHAR, i.denominacion_oficial::VARCHAR
+        FROM institucion i JOIN usuario u ON u.id_usuario = i.id_usuario
+        WHERE i.rif = p_id1
+          AND u.contrasena = crypt(p_contrasena, u.contrasena);
+
+    ELSE
+        RAISE EXCEPTION 'Tipo de usuario no válido: %. Use visitante, guia, comercio o institucion.', p_tipo;
+    END IF;
+END;
+$$;
+
+-- Cambio de contraseña desde "Mi perfil": primero comprueba la contraseña actual.
+-- La nueva se cifra sola con trg_usuario_cifrar_contrasena.
+CREATE OR REPLACE PROCEDURE sp_cambiar_contrasena(
+    p_id_usuario  INTEGER,
+    p_actual      TEXT,
+    p_nueva       TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = rutas, extensions
+AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM usuario u
+        WHERE u.id_usuario = p_id_usuario
+          AND u.contrasena = crypt(p_actual, u.contrasena)
+    ) THEN
+        RAISE EXCEPTION 'La contraseña actual no es correcta.';
+    END IF;
+
+    UPDATE usuario SET contrasena = p_nueva WHERE id_usuario = p_id_usuario;
+END;
+$$;
+
+-- =============================================
+-- Paso 6: Ubicación del comercio en su tramo (Restricción 14)
+-- =============================================
+-- Usa la tabla tramo de Andrés (Bloque 3): cod_via, num_tramo y longitud (en metros,
+-- la misma unidad que comercio.distancia_inicio). El mínimo (>= 0) ya es un CHECK en 03.
+
+-- R14. La distancia desde el inicio del tramo de todo comercio está entre 0 y la longitud del tramo.
+-- Lado 1: al guardar un comercio o moverlo a otro tramo u otra distancia.
+CREATE OR REPLACE FUNCTION fn_trg_comercio_distancia_tramo()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_longitud NUMERIC;
+BEGIN
+    SELECT t.longitud INTO v_longitud
+    FROM tramo t
+    WHERE t.cod_via = NEW.cod_via AND t.num_tramo = NEW.num_tramo;
+
+    -- Si el tramo no existe, no se revisa aquí: la FK fk_comercio_tramo da su propio error.
+    IF v_longitud IS NOT NULL AND NEW.distancia_inicio > v_longitud THEN
+        RAISE EXCEPTION 'El comercio % está a % m del inicio del tramo %-%, pero el tramo solo mide % m.',
+            NEW.rif, NEW.distancia_inicio, NEW.cod_via, NEW.num_tramo, v_longitud;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_comercio_distancia_tramo
+    BEFORE INSERT OR UPDATE OF cod_via, num_tramo, distancia_inicio ON comercio
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_comercio_distancia_tramo();
+
+-- Lado 2: al acortar un tramo que ya tiene comercios. El trigger está sobre la tabla
+-- de Andrés, pero es de Héctor porque protege la Restricción 14 de su bloque.
+CREATE OR REPLACE FUNCTION fn_trg_tramo_longitud_comercios()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_mas_lejos NUMERIC;
+BEGIN
+    SELECT MAX(c.distancia_inicio) INTO v_mas_lejos
+    FROM comercio c
+    WHERE c.cod_via = NEW.cod_via AND c.num_tramo = NEW.num_tramo;
+
+    IF v_mas_lejos IS NOT NULL AND NEW.longitud < v_mas_lejos THEN
+        RAISE EXCEPTION 'El tramo %-% no puede medir % m: tiene un comercio a % m de su inicio.',
+            NEW.cod_via, NEW.num_tramo, NEW.longitud, v_mas_lejos;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_tramo_longitud_comercios
+    BEFORE UPDATE OF longitud ON tramo
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_tramo_longitud_comercios();

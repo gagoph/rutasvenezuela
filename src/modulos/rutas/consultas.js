@@ -156,8 +156,6 @@ function camposRuta(d) {
   ];
 }
 
-// El estado y municipio de origen se toman del primer hito (restricción 80); si el cliente los
-// envía y no coinciden, la base lo rechaza con un mensaje claro.
 export function crearRuta(d) {
   const nombre = texto(d.nombre_ruta, 'nombre de la ruta', { max: 150 });
   const tipo = d.tipo === 'dinamica' ? 'dinamica' : 'fija';
