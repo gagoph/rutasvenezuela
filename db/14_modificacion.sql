@@ -6,6 +6,73 @@ SET search_path TO rutas;
 -- Bloque 2: Territorio, Hitos, Realidad Aumentada, Experiencias y Credenciales
 -- Contenido: modificaciones de ejemplo
 -- =============================================
+- 1. Un hito entra temporalmente en restauración (R33: estado operativo permitido).
+UPDATE hito
+SET estado_operativo = 'en restauración'
+WHERE nombre_estado    = 'Distrito Capital'
+  AND nombre_municipio = 'Libertador'
+  AND nombre_parroquia = 'Catedral'
+  AND nombre_hito      = 'Casa Natal del Libertador';
+
+-- 2. El Panteón Nacional extiende su horario de atención los sábados hasta las 17:00
+--    (R42 y R43: apertura < cierre y sin solapamiento).
+UPDATE horario_hito
+SET hora_cierre = '17:00'
+WHERE nombre_estado    = 'Distrito Capital'
+  AND nombre_municipio = 'Libertador'
+  AND nombre_parroquia = 'Altagracia'
+  AND nombre_hito      = 'Panteón Nacional'
+  AND dia_semana       = 'sábado'
+  AND hora_apertura    = '09:00';
+
+-- 3. Se extiende 30 minutos la Retreta de la Banda Marcial en Plaza Bolívar (R44: inicio < fin).
+UPDATE evento
+SET fecha_hora_fin = '2026-12-13 12:30:00',
+    descripcion    = 'Concierto dominical al aire libre con repertorio tradicional venezolano y cierre con himnos regionales.'
+WHERE nombre_estado     = 'Distrito Capital'
+  AND nombre_municipio  = 'Libertador'
+  AND nombre_parroquia  = 'Catedral'
+  AND nombre_hito       = 'Plaza Bolívar'
+  AND nombre_evento     = 'Retreta de la Banda Marcial Caracas'
+  AND fecha_hora_inicio = '2026-12-13 10:00:00';
+
+-- 4. Calibración de Realidad Aumentada: se amplía el radio de activación y la escala
+--    del modelo 3D de la Plaza Bolívar (R37: radio y escala positivos).
+UPDATE punto_anclaje
+SET radio_activacion = 30.00,
+    escala           = 1.150
+WHERE nombre_estado    = 'Distrito Capital'
+  AND nombre_municipio = 'Libertador'
+  AND nombre_parroquia = 'Catedral'
+  AND nombre_hito      = 'Plaza Bolívar'
+  AND num_anclaje      = 1;
+
+-- 5. Se actualiza la descripción de la categoría histórica.
+UPDATE categoria
+SET descripcion = 'Sitios, monumentos y recorridos vinculados a hechos y próceres clave de la historia de Venezuela.'
+WHERE nombre_categoria = 'histórica';
+
+-- ---------------------------------------------
+-- ALTER: cambios de estructura y documentación en el catálogo
+-- ---------------------------------------------
+
+-- 1. Se agrega un enlace opcional al sitio web oficial de cada hito, validando formato URL.
+ALTER TABLE hito ADD COLUMN sitio_web VARCHAR(200);
+ALTER TABLE hito ADD CONSTRAINT ck_hito_sitio_web
+    CHECK (sitio_web IS NULL OR sitio_web ~ '^https?://.+');
+
+-- 2. Valor por defecto para la descripción de eventos culturales cuando no se indique.
+ALTER TABLE evento ALTER COLUMN descripcion SET DEFAULT 'Actividad cultural abierta al público.';
+
+-- 3. Nueva validación: la altitud respecto al suelo de un punto de anclaje RA no puede ser negativa.
+ALTER TABLE punto_anclaje ADD CONSTRAINT ck_punto_anclaje_altitud_suelo
+    CHECK (altitud_suelo >= 0);
+
+-- 4. Documentación dentro de la base (visible con \d+ en psql o en Supabase).
+COMMENT ON TABLE hito          IS 'Puntos de interés patrimoniales, culturales o naturales con coordenadas 3D (R33, R35, R45, R61).';
+COMMENT ON TABLE punto_anclaje IS 'Anclajes geoespaciales de Realidad Aumentada asociados a hitos (R35 a R37).';
+COMMENT ON TABLE experiencia   IS 'Paquetes promocionales con vigencia, cupos y guía adscrito a la ruta (R38, R46 a R51).';
+COMMENT ON TABLE credencial    IS 'Pases digitales de acceso con canje único y validación por comercio o guía (R39 a R41, R52 a R60).';
 
 -- =============================================
 -- Autor: Andrés Castellanos (C.I. 30.990.283)
