@@ -6,7 +6,7 @@ SET search_path TO rutas;
 -- Bloque 2: Territorio, Hitos, Realidad Aumentada, Experiencias y Credenciales
 -- Contenido: modificaciones de ejemplo
 -- =============================================
-- 1. Un hito entra temporalmente en restauración (R33: estado operativo permitido).
+-- 1. Un hito entra temporalmente en restauración (R33: estado operativo permitido).
 UPDATE hito
 SET estado_operativo = 'en restauración'
 WHERE nombre_estado    = 'Distrito Capital'

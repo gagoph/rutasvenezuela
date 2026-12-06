@@ -73,10 +73,10 @@ CREATE CONSTRAINT TRIGGER trg_parroquia_minimo_municipio
     FOR EACH ROW EXECUTE FUNCTION fn_trg_municipio_minimo_parroquia();
 
 -- =============================================
--- 2. Hitos: horarios (solape, XOR libre_acceso) y clasificación mínima
+-- 2. Hitos: horarios (R43, R45) y clasificación mínima (R61)
 -- =============================================
 
--- Dos horarios del mismo hito en el mismo día no pueden solaparse.
+-- R43: Dos horarios del mismo hito en el mismo día no pueden solaparse.
 CREATE OR REPLACE FUNCTION fn_trg_horario_hito_solape()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -106,7 +106,7 @@ CREATE TRIGGER trg_horario_hito_solape
     BEFORE INSERT OR UPDATE ON horario_hito
     FOR EACH ROW EXECUTE FUNCTION fn_trg_horario_hito_solape();
 
--- Un hito de libre acceso NO puede tener horarios registrados.
+-- R45 (lado 1): Un hito de libre acceso NO puede tener horarios registrados.
 CREATE OR REPLACE FUNCTION fn_trg_horario_hito_libre_acceso()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -131,7 +131,7 @@ CREATE TRIGGER trg_horario_hito_libre_acceso
     BEFORE INSERT OR UPDATE ON horario_hito
     FOR EACH ROW EXECUTE FUNCTION fn_trg_horario_hito_libre_acceso();
 
--- Un hito que NO es de libre acceso debe tener al menos un horario.
+-- R45 (lado 2): Un hito que NO es de libre acceso debe tener al menos un horario.
 CREATE OR REPLACE FUNCTION fn_trg_hito_requiere_horario()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -176,7 +176,7 @@ CREATE CONSTRAINT TRIGGER trg_horario_hito_minimo
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION fn_trg_hito_requiere_horario();
 
--- Todo hito debe pertenecer al menos a una categoría en CLASIFICA.
+-- R61: Todo hito debe pertenecer al menos a una categoría en CLASIFICA.
 CREATE OR REPLACE FUNCTION fn_trg_hito_minimo_categoria()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -219,17 +219,30 @@ CREATE CONSTRAINT TRIGGER trg_clasifica_minimo_hito
     FOR EACH ROW EXECUTE FUNCTION fn_trg_hito_minimo_categoria();
 
 -- =============================================
--- 3. Experiencias: ruta, guía adscrito, contenido mínimo y detalles de servicio (R50, R51, R63)
+-- 3. Experiencias: hitos en ruta (R50), guía adscrito (R51), contenido mínimo (R49) y detalles (R63)
 -- =============================================
 
--- R50: Todo hito incluido en una experiencia es un paso de su ruta.
-CREATE OR REPLACE FUNCTION fn_trg_incluye_hito_en_ruta()
+-- R50 (lado 1 - incluye_hito): todo hito incluido en una experiencia debe ser paso de su ruta.
+CREATE OR REPLACE FUNCTION fn_trg_r50_incluye_hito()
 RETURNS TRIGGER AS $$
 DECLARE
     v_est_ruta VARCHAR;
     v_mun_ruta VARCHAR;
     v_nom_ruta VARCHAR;
 BEGIN
+    -- Si la fila fue borrada o reemplazada antes del COMMIT (p. ej. por CASCADE), no validar.
+    IF NOT EXISTS (
+        SELECT 1 FROM incluye_hito
+        WHERE titulo           = NEW.titulo
+          AND fecha_activacion = NEW.fecha_activacion
+          AND nombre_estado    = NEW.nombre_estado
+          AND nombre_municipio = NEW.nombre_municipio
+          AND nombre_parroquia = NEW.nombre_parroquia
+          AND nombre_hito      = NEW.nombre_hito
+    ) THEN
+        RETURN NULL;
+    END IF;
+
     SELECT estado_ruta, municipio_ruta, nombre_ruta
     INTO v_est_ruta, v_mun_ruta, v_nom_ruta
     FROM experiencia
@@ -248,38 +261,180 @@ BEGIN
         RAISE EXCEPTION 'El hito "%" no forma parte de los pasos de la ruta "%" de la experiencia "%".',
             NEW.nombre_hito, v_nom_ruta, NEW.titulo;
     END IF;
-    RETURN NEW;
+    RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_incluye_hito_en_ruta
-    BEFORE INSERT OR UPDATE ON incluye_hito
-    FOR EACH ROW EXECUTE FUNCTION fn_trg_incluye_hito_en_ruta();
+CREATE CONSTRAINT TRIGGER trg_r50_incluye_hito
+    AFTER INSERT OR UPDATE ON incluye_hito
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_r50_incluye_hito();
 
--- R51: El guía de la experiencia está adscrito a su ruta.
-CREATE OR REPLACE FUNCTION fn_trg_experiencia_guia_adscrito()
+-- R50 (lado 2 - experiencia): si se cambia la ruta de una experiencia, sus hitos incluidos deben seguir siendo pasos.
+CREATE OR REPLACE FUNCTION fn_trg_r50_experiencia_ruta()
 RETURNS TRIGGER AS $$
+DECLARE
+    v_est_ruta VARCHAR;
+    v_mun_ruta VARCHAR;
+    v_nom_ruta VARCHAR;
+    v_hito     VARCHAR;
 BEGIN
+    SELECT estado_ruta, municipio_ruta, nombre_ruta
+    INTO v_est_ruta, v_mun_ruta, v_nom_ruta
+    FROM experiencia
+    WHERE titulo = NEW.titulo AND fecha_activacion = NEW.fecha_activacion;
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT ih.nombre_hito INTO v_hito
+    FROM incluye_hito ih
+    WHERE ih.titulo           = NEW.titulo
+      AND ih.fecha_activacion = NEW.fecha_activacion
+      AND NOT EXISTS (
+          SELECT 1 FROM paso_ruta pr
+          WHERE pr.nombre_estado    = v_est_ruta
+            AND pr.nombre_municipio = v_mun_ruta
+            AND pr.nombre_ruta      = v_nom_ruta
+            AND pr.estado_hito      = ih.nombre_estado
+            AND pr.municipio_hito   = ih.nombre_municipio
+            AND pr.parroquia_hito   = ih.nombre_parroquia
+            AND pr.nombre_hito      = ih.nombre_hito
+      )
+    LIMIT 1;
+
+    IF FOUND THEN
+        RAISE EXCEPTION 'No se puede asignar la ruta "%" a la experiencia "%": el hito incluido "%" no es paso de esa ruta.',
+            v_nom_ruta, NEW.titulo, v_hito;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_r50_experiencia_ruta
+    AFTER UPDATE OF estado_ruta, municipio_ruta, nombre_ruta ON experiencia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_r50_experiencia_ruta();
+
+-- R50 (lado 3 - paso_ruta): no se puede eliminar o modificar un paso si deja un hito incluido fuera de su ruta.
+CREATE OR REPLACE FUNCTION fn_trg_r50_paso_ruta()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_exp VARCHAR;
+BEGIN
+    IF OLD.nombre_hito IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT e.titulo INTO v_exp
+    FROM experiencia e
+    JOIN incluye_hito ih
+      ON ih.titulo           = e.titulo
+     AND ih.fecha_activacion = e.fecha_activacion
+    WHERE e.estado_ruta       = OLD.nombre_estado
+      AND e.municipio_ruta    = OLD.nombre_municipio
+      AND e.nombre_ruta       = OLD.nombre_ruta
+      AND ih.nombre_estado    = OLD.estado_hito
+      AND ih.nombre_municipio = OLD.municipio_hito
+      AND ih.nombre_parroquia = OLD.parroquia_hito
+      AND ih.nombre_hito      = OLD.nombre_hito
+      AND NOT EXISTS (
+          SELECT 1 FROM paso_ruta pr
+          WHERE pr.nombre_estado    = e.estado_ruta
+            AND pr.nombre_municipio = e.municipio_ruta
+            AND pr.nombre_ruta      = e.nombre_ruta
+            AND pr.estado_hito      = ih.nombre_estado
+            AND pr.municipio_hito   = ih.nombre_municipio
+            AND pr.parroquia_hito   = ih.nombre_parroquia
+            AND pr.nombre_hito      = ih.nombre_hito
+      )
+    LIMIT 1;
+
+    IF FOUND THEN
+        RAISE EXCEPTION 'No se puede quitar el hito "%" de la ruta "%": está incluido en la experiencia "%".',
+            OLD.nombre_hito, OLD.nombre_ruta, v_exp;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_r50_paso_ruta
+    AFTER DELETE OR UPDATE ON paso_ruta
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_r50_paso_ruta();
+
+-- R51 (lado 1 - experiencia): el guía que dirige la experiencia debe estar adscrito a su ruta.
+CREATE OR REPLACE FUNCTION fn_trg_r51_experiencia_guia()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_exp experiencia%ROWTYPE;
+BEGIN
+    SELECT * INTO v_exp
+    FROM experiencia
+    WHERE titulo = NEW.titulo AND fecha_activacion = NEW.fecha_activacion;
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
     IF NOT EXISTS (
         SELECT 1 FROM adscrito a
-        WHERE a.num_rtn          = NEW.num_rtn_guia
-          AND a.cod_licencia     = NEW.cod_licencia_guia
-          AND a.nombre_estado    = NEW.estado_ruta
-          AND a.nombre_municipio = NEW.municipio_ruta
-          AND a.nombre_ruta      = NEW.nombre_ruta
+        WHERE a.num_rtn          = v_exp.num_rtn_guia
+          AND a.cod_licencia     = v_exp.cod_licencia_guia
+          AND a.nombre_estado    = v_exp.estado_ruta
+          AND a.nombre_municipio = v_exp.municipio_ruta
+          AND a.nombre_ruta      = v_exp.nombre_ruta
     ) THEN
         RAISE EXCEPTION 'El guía % (licencia %) no está adscrito a la ruta "%" (% - %).',
-            NEW.num_rtn_guia, NEW.cod_licencia_guia, NEW.nombre_ruta, NEW.estado_ruta, NEW.municipio_ruta;
+            v_exp.num_rtn_guia, v_exp.cod_licencia_guia, v_exp.nombre_ruta, v_exp.estado_ruta, v_exp.municipio_ruta;
     END IF;
-    RETURN NEW;
+    RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_experiencia_guia_adscrito
-    BEFORE INSERT OR UPDATE OF num_rtn_guia, cod_licencia_guia, estado_ruta, municipio_ruta, nombre_ruta ON experiencia
-    FOR EACH ROW EXECUTE FUNCTION fn_trg_experiencia_guia_adscrito();
+CREATE CONSTRAINT TRIGGER trg_r51_experiencia_guia
+    AFTER INSERT OR UPDATE OF num_rtn_guia, cod_licencia_guia, estado_ruta, municipio_ruta, nombre_ruta ON experiencia
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_r51_experiencia_guia();
 
--- Toda experiencia debe incluir al menos un hito o al menos un servicio.
+-- R51 (lado 2 - adscrito): no se puede eliminar o cambiar la adscripción si el guía dirige una experiencia en esa ruta.
+CREATE OR REPLACE FUNCTION fn_trg_r51_adscrito()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_exp VARCHAR;
+BEGIN
+    SELECT e.titulo INTO v_exp
+    FROM experiencia e
+    WHERE e.num_rtn_guia      = OLD.num_rtn
+      AND e.cod_licencia_guia = OLD.cod_licencia
+      AND e.estado_ruta       = OLD.nombre_estado
+      AND e.municipio_ruta    = OLD.nombre_municipio
+      AND e.nombre_ruta       = OLD.nombre_ruta
+      AND NOT EXISTS (
+          SELECT 1 FROM adscrito a
+          WHERE a.num_rtn          = e.num_rtn_guia
+            AND a.cod_licencia     = e.cod_licencia_guia
+            AND a.nombre_estado    = e.estado_ruta
+            AND a.nombre_municipio = e.municipio_ruta
+            AND a.nombre_ruta      = e.nombre_ruta
+      )
+    LIMIT 1;
+
+    IF FOUND THEN
+        RAISE EXCEPTION 'No se puede eliminar la adscripción del guía % (%) en la ruta "%": dirige la experiencia "%".',
+            OLD.num_rtn, OLD.cod_licencia, OLD.nombre_ruta, v_exp;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_r51_adscrito
+    AFTER DELETE OR UPDATE ON adscrito
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_r51_adscrito();
+
+-- R49: Toda experiencia debe incluir al menos un hito o al menos un servicio.
 CREATE OR REPLACE FUNCTION fn_trg_experiencia_minimo_contenido()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -343,21 +498,21 @@ CREATE CONSTRAINT TRIGGER trg_detalle_incluye_servicio_minimo
     FOR EACH ROW EXECUTE FUNCTION fn_trg_incluye_servicio_minimo_detalle();
 
 -- =============================================
--- 4. Credenciales: vigencia, cupo por grupo, vencimiento, horarios de canje y detalles (R56-R60, R64)
+-- 4. Credenciales: vencimiento (R57), vigencia y cupo (R58, R59), horarios (R56, R60) y detalles (R64)
 -- =============================================
 
--- R57: Está vencida si y solo si su fecha programada ya pasó (cuando no fue canjeada ni cancelada).
+-- R57: Está vencida si y solo si su fecha programada ya pasó (comparación por FECHA, no por hora).
 CREATE OR REPLACE FUNCTION fn_trg_credencial_vencimiento()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF NEW.estado = 'vencido' AND NEW.fecha_hora_programada >= CURRENT_TIMESTAMP THEN
+    IF NEW.estado = 'vencido' AND CURRENT_DATE <= CAST(NEW.fecha_hora_programada AS DATE) THEN
         RAISE EXCEPTION 'La credencial "%" no puede estar vencida: su fecha programada (%) aún no ha pasado.',
-            NEW.cod_verificacion, NEW.fecha_hora_programada;
+            NEW.cod_verificacion, CAST(NEW.fecha_hora_programada AS DATE);
     END IF;
 
-    IF NEW.estado = 'emitido' AND NEW.fecha_hora_programada < CURRENT_TIMESTAMP THEN
+    IF NEW.estado = 'emitido' AND CURRENT_DATE > CAST(NEW.fecha_hora_programada AS DATE) THEN
         RAISE EXCEPTION 'La credencial "%" no puede estar en estado "emitido": su fecha programada (%) ya pasó.',
-            NEW.cod_verificacion, NEW.fecha_hora_programada;
+            NEW.cod_verificacion, CAST(NEW.fecha_hora_programada AS DATE);
     END IF;
     RETURN NEW;
 END;
@@ -367,7 +522,23 @@ CREATE TRIGGER trg_credencial_vencimiento
     BEFORE INSERT OR UPDATE OF estado, fecha_hora_programada ON credencial
     FOR EACH ROW EXECUTE FUNCTION fn_trg_credencial_vencimiento();
 
--- R58 y R59: Fecha programada dentro de vigencia de la experiencia y cupo máximo por grupo (misma fecha y hora).
+-- R57 (mantenimiento): actualiza de 'emitido' a 'vencido' todas las credenciales cuya fecha programada ya pasó.
+CREATE OR REPLACE FUNCTION fn_actualizar_credenciales_vencidas()
+RETURNS INTEGER AS $$
+DECLARE
+    v_actualizadas INTEGER;
+BEGIN
+    UPDATE credencial
+    SET estado = 'vencido'
+    WHERE estado = 'emitido'
+      AND CURRENT_DATE > CAST(fecha_hora_programada AS DATE);
+
+    GET DIAGNOSTICS v_actualizadas = ROW_COUNT;
+    RETURN v_actualizadas;
+END;
+$$ LANGUAGE plpgsql;
+
+-- R58 y R59 (lado credencial): fecha programada dentro de vigencia de la experiencia y cupo máximo por grupo.
 CREATE OR REPLACE FUNCTION fn_trg_credencial_experiencia_vigencia_cupo()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -379,7 +550,7 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    -- Bloqueo de concurrencia usando la clave natural de experiencia (titulo, fecha_activacion)
+    -- Bloqueo de concurrencia por experiencia usando su clave natural (titulo, fecha_activacion)
     PERFORM pg_advisory_xact_lock(hashtext(NEW.titulo_exp || NEW.fecha_act_exp::text));
 
     SELECT cupo_maximo, fecha_vencimiento
@@ -418,20 +589,22 @@ CREATE TRIGGER trg_credencial_experiencia_vigencia_cupo
     BEFORE INSERT OR UPDATE OF titulo_exp, fecha_act_exp, fecha_hora_programada, cantidad_beneficiarios, estado ON credencial
     FOR EACH ROW EXECUTE FUNCTION fn_trg_credencial_experiencia_vigencia_cupo();
 
--- R59 (lado de experiencia): no se puede bajar cupo_maximo por debajo de algún grupo ya reservado.
-CREATE OR REPLACE FUNCTION fn_trg_experiencia_reducir_cupo()
+-- R58 y R59 (lado experiencia): impide reducir cupo_maximo bajo algún grupo reservado o dejar credenciales fuera de vigencia.
+CREATE OR REPLACE FUNCTION fn_trg_experiencia_vigencia_y_cupo()
 RETURNS TRIGGER AS $$
 DECLARE
     v_max_grupo INTEGER;
+    v_fuera     INTEGER;
 BEGIN
-    PERFORM pg_advisory_xact_lock(hashtext(NEW.titulo || NEW.fecha_activacion::text));
+    PERFORM pg_advisory_xact_lock(hashtext(OLD.titulo || OLD.fecha_activacion::text));
 
+    -- R59 (lado 2)
     SELECT COALESCE(MAX(total_grupo), 0) INTO v_max_grupo
     FROM (
         SELECT SUM(cantidad_beneficiarios) AS total_grupo
         FROM credencial
-        WHERE titulo_exp = NEW.titulo
-          AND fecha_act_exp = NEW.fecha_activacion
+        WHERE titulo_exp = OLD.titulo
+          AND fecha_act_exp = OLD.fecha_activacion
           AND estado <> 'cancelado'
         GROUP BY fecha_hora_programada
     ) grupos;
@@ -440,13 +613,27 @@ BEGIN
         RAISE EXCEPTION 'No se puede reducir el cupo máximo de "%" a %: existe un grupo con % beneficiarios reservados.',
             NEW.titulo, NEW.cupo_maximo, v_max_grupo;
     END IF;
+
+    -- R58 (lado 2)
+    SELECT COUNT(*) INTO v_fuera
+    FROM credencial
+    WHERE titulo_exp = OLD.titulo
+      AND fecha_act_exp = OLD.fecha_activacion
+      AND (CAST(fecha_hora_programada AS DATE) < NEW.fecha_activacion
+           OR CAST(fecha_hora_programada AS DATE) > NEW.fecha_vencimiento);
+
+    IF v_fuera > 0 THEN
+        RAISE EXCEPTION 'No se puede cambiar la vigencia de "%" (% a %): existen % credencial(es) programadas fuera de ese rango.',
+            NEW.titulo, NEW.fecha_activacion, NEW.fecha_vencimiento, v_fuera;
+    END IF;
+
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_experiencia_reducir_cupo
-    BEFORE UPDATE OF cupo_maximo ON experiencia
-    FOR EACH ROW EXECUTE FUNCTION fn_trg_experiencia_reducir_cupo();
+CREATE TRIGGER trg_experiencia_vigencia_y_cupo
+    BEFORE UPDATE OF cupo_maximo, fecha_activacion, fecha_vencimiento ON experiencia
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_experiencia_vigencia_y_cupo();
 
 -- R56 y R60: Canje dentro del horario del hito (salvo libre_acceso) o del comercio (servicio).
 CREATE OR REPLACE FUNCTION fn_trg_credencial_horario_canje()
@@ -594,7 +781,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql STABLE;
 
--- Valida/canjea una credencial registrando el comercio o guía validador (R53).
+-- Canjea una credencial verificando que corresponda al comercio o guía validador asignado (R53, R54, R55, R56, R60).
 CREATE OR REPLACE PROCEDURE sp_validar_credencial(
     p_cod_verificacion   VARCHAR,
     p_rif_validador      VARCHAR DEFAULT NULL,
@@ -604,9 +791,9 @@ CREATE OR REPLACE PROCEDURE sp_validar_credencial(
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_estado VARCHAR(15);
+    v_cred credencial%ROWTYPE;
 BEGIN
-    SELECT estado INTO v_estado
+    SELECT * INTO v_cred
     FROM credencial
     WHERE cod_verificacion = p_cod_verificacion
     FOR UPDATE;
@@ -615,17 +802,29 @@ BEGIN
         RAISE EXCEPTION 'La credencial "%" no existe.', p_cod_verificacion;
     END IF;
 
-    IF v_estado <> 'emitido' THEN
+    IF v_cred.estado <> 'emitido' THEN
         RAISE EXCEPTION 'La credencial "%" no puede canjearse porque su estado actual es "%".',
-            p_cod_verificacion, v_estado;
+            p_cod_verificacion, v_cred.estado;
     END IF;
 
+    -- Comprobar que quien valida coincide con el validador asignado al emitir la credencial (R53)
+    IF p_rif_validador IS NOT NULL AND p_rtn_validador IS NULL AND p_licencia_validador IS NULL THEN
+        IF v_cred.rif_validador IS DISTINCT FROM p_rif_validador THEN
+            RAISE EXCEPTION 'La credencial "%" corresponde a otro validador.', p_cod_verificacion;
+        END IF;
+    ELSIF p_rif_validador IS NULL AND p_rtn_validador IS NOT NULL AND p_licencia_validador IS NOT NULL THEN
+        IF v_cred.rtn_validador IS DISTINCT FROM p_rtn_validador
+           OR v_cred.licencia_validador IS DISTINCT FROM p_licencia_validador THEN
+            RAISE EXCEPTION 'La credencial "%" corresponde a otro validador.', p_cod_verificacion;
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'Debe indicar exactamente un validador: RIF del comercio, o RTN y licencia del guía.';
+    END IF;
+
+    -- Las restricciones R55 (fecha programada) y R56/R60 (horario operativo) se validan automáticamente en el UPDATE.
     UPDATE credencial
-    SET estado             = 'canjeado',
-        fecha_hora_canje   = CURRENT_TIMESTAMP,
-        rif_validador      = p_rif_validador,
-        rtn_validador      = p_rtn_validador,
-        licencia_validador = p_licencia_validador
+    SET estado           = 'canjeado',
+        fecha_hora_canje = LOCALTIMESTAMP
     WHERE cod_verificacion = p_cod_verificacion;
 END;
 $$;
@@ -672,16 +871,15 @@ LEFT JOIN clasifica cl
    AND cl.nombre_hito      = h.nombre_hito
 GROUP BY h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre_hito;
 
+-- =============================================================================
 -- CONSULTAS COMPLEJAS, FUNCIONALIDADES DE VALOR AGREGADO Y REPORTES (PL/pgSQL)
 -- Requisitos cubiertos: REQ-CON-04, REQ-CON-05, REQ-CON-07, REQ-FVA-03, REQ-REP-02
+-- =============================================================================
 
 -- =============================================
 -- 7. REQ-CON-05: Visor de Realidad Aumentada por proximidad 3D (HU-TER-04)
 -- =============================================
 
--- Calcula la distancia 3D en metros (Haversine horizontal + diferencia vertical)
--- usando elevación del hito + altitud_suelo del anclaje, y devuelve los anclajes
--- cuyo radio_activacion cubre la posición actual de la cámara.
 CREATE OR REPLACE FUNCTION fn_anclajes_ra_cercanos(
     p_latitud   NUMERIC,
     p_longitud  NUMERIC,
@@ -705,6 +903,7 @@ RETURNS TABLE (
     distancia_3d_metros NUMERIC,
     hipervinculos       TEXT[]
 ) AS $$
+#variable_conflict use_column
 BEGIN
     RETURN QUERY
     WITH calculos AS (
@@ -723,12 +922,12 @@ BEGIN
             pa.rotacion,
             pa.radio_activacion,
             pa.escala,
-            -- Distancia horizontal (Haversine, R = 6371000 m)
-            (2 * 6371000 * ASIN(SQRT(
+            -- Distancia horizontal (Haversine, R = 6371000 m), protegida contra errores de precisión flotante
+            (2 * 6371000 * ASIN(LEAST(1.0, SQRT(
                 POWER(SIN(RADIANS(pa.latitud - p_latitud) / 2), 2) +
                 COS(RADIANS(p_latitud)) * COS(RADIANS(pa.latitud)) *
                 POWER(SIN(RADIANS(pa.longitud - p_longitud) / 2), 2)
-            ))) AS dist_horiz,
+            )))) AS dist_horiz,
             -- Diferencia vertical en metros
             ((h.elevacion + pa.altitud_suelo) - p_elevacion) AS dist_vert
         FROM punto_anclaje pa
@@ -738,39 +937,45 @@ BEGIN
          AND h.nombre_parroquia = pa.nombre_parroquia
          AND h.nombre_hito      = pa.nombre_hito
         WHERE h.estado_operativo <> 'cerrado permanentemente'
+    ),
+    resultados AS (
+        SELECT
+            c.*,
+            ROUND(SQRT(POWER(c.dist_horiz, 2) + POWER(c.dist_vert, 2))::NUMERIC, 2) AS dist_3d
+        FROM calculos c
+        WHERE SQRT(POWER(c.dist_horiz, 2) + POWER(c.dist_vert, 2)) <= c.radio_activacion
     )
     SELECT
-        c.nombre_estado,
-        c.nombre_municipio,
-        c.nombre_parroquia,
-        c.nombre_hito,
-        c.num_anclaje,
-        c.id_recurso_3d,
-        c.latitud,
-        c.longitud,
-        c.altitud_snm,
-        c.azimut,
-        c.inclinacion,
-        c.rotacion,
-        c.radio_activacion,
-        c.escala,
-        ROUND(SQRT(POWER(c.dist_horiz, 2) + POWER(c.dist_vert, 2))::NUMERIC, 2) AS distancia_3d_metros,
+        r.nombre_estado,
+        r.nombre_municipio,
+        r.nombre_parroquia,
+        r.nombre_hito,
+        r.num_anclaje,
+        r.id_recurso_3d,
+        r.latitud,
+        r.longitud,
+        r.altitud_snm,
+        r.azimut,
+        r.inclinacion,
+        r.rotacion,
+        r.radio_activacion,
+        r.escala,
+        r.dist_3d,
         COALESCE(
             ARRAY(
-                SELECT ha.hipervinculo
+                SELECT ha.hipervinculo::TEXT
                 FROM hipervinculo_anclaje ha
-                WHERE ha.nombre_estado    = c.nombre_estado
-                  AND ha.nombre_municipio = c.nombre_municipio
-                  AND ha.nombre_parroquia = c.nombre_parroquia
-                  AND ha.nombre_hito      = c.nombre_hito
-                  AND ha.num_anclaje      = c.num_anclaje
+                WHERE ha.nombre_estado    = r.nombre_estado
+                  AND ha.nombre_municipio = r.nombre_municipio
+                  AND ha.nombre_parroquia = r.nombre_parroquia
+                  AND ha.nombre_hito      = r.nombre_hito
+                  AND ha.num_anclaje      = r.num_anclaje
                 ORDER BY ha.hipervinculo
             ),
             ARRAY[]::TEXT[]
-        ) AS hipervinculos
-    FROM calculos c
-    WHERE SQRT(POWER(c.dist_horiz, 2) + POWER(c.dist_vert, 2)) <= c.radio_activacion
-    ORDER BY distancia_3d_metros ASC;
+        )
+    FROM resultados r
+    ORDER BY r.dist_3d ASC;
 END;
 $$ LANGUAGE plpgsql STABLE;
 
@@ -778,8 +983,14 @@ $$ LANGUAGE plpgsql STABLE;
 -- 8. REQ-CON-07: Verificación de credenciales y promociones vigentes (HU-COM-03)
 -- =============================================
 
--- Verifica sin modificar datos si una credencial es auténtica y canjeable en el momento actual.
-CREATE OR REPLACE FUNCTION fn_verificar_credencial(p_cod_verificacion VARCHAR)
+-- Verifica sin modificar datos si una credencial es auténtica y canjeable ahora mismo.
+-- Opcionalmente recibe el validador (RIF, o RTN + licencia) para confirmar que le corresponde (pantalla GC-02).
+CREATE OR REPLACE FUNCTION fn_verificar_credencial(
+    p_cod_verificacion   VARCHAR,
+    p_rif_validador      VARCHAR DEFAULT NULL,
+    p_rtn_validador      VARCHAR DEFAULT NULL,
+    p_licencia_validador VARCHAR DEFAULT NULL
+)
 RETURNS TABLE (
     existe                 BOOLEAN,
     es_canjeable           BOOLEAN,
@@ -794,7 +1005,7 @@ RETURNS TABLE (
 DECLARE
     v_cred  credencial%ROWTYPE;
     v_dia   VARCHAR;
-    v_hora  TIME := CURRENT_TIME;
+    v_hora  TIME := LOCALTIME;
     v_libre BOOLEAN;
     v_tipo  VARCHAR;
     v_desc  TEXT;
@@ -814,15 +1025,42 @@ BEGIN
         v_desc := v_cred.nombre_hito || ' (' || v_cred.parroquia_hito || ', ' || v_cred.municipio_hito || ')';
     ELSIF v_cred.rif_servicio IS NOT NULL THEN
         v_tipo := 'servicio';
-        SELECT razon_social INTO v_desc FROM comercio WHERE rif = v_cred.rif_servicio;
+        SELECT razon_social::TEXT INTO v_desc FROM comercio WHERE rif = v_cred.rif_servicio;
     ELSE
         v_tipo := 'experiencia';
-        v_desc := v_cred.titulo_exp;
+        v_desc := v_cred.titulo_exp::TEXT;
+    END IF;
+
+    -- Comprobar si corresponde al validador consultante (cuando se envía)
+    IF p_rif_validador IS NOT NULL AND v_cred.rif_validador IS DISTINCT FROM p_rif_validador THEN
+        RETURN QUERY SELECT TRUE, FALSE, v_cred.estado,
+                            'La credencial corresponde a otro validador.'::TEXT,
+                            v_tipo, v_desc, v_cred.fecha_hora_programada,
+                            v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+        RETURN;
+    END IF;
+
+    IF (p_rtn_validador IS NOT NULL OR p_licencia_validador IS NOT NULL)
+       AND (v_cred.rtn_validador IS DISTINCT FROM p_rtn_validador
+            OR v_cred.licencia_validador IS DISTINCT FROM p_licencia_validador) THEN
+        RETURN QUERY SELECT TRUE, FALSE, v_cred.estado,
+                            'La credencial corresponde a otro validador.'::TEXT,
+                            v_tipo, v_desc, v_cred.fecha_hora_programada,
+                            v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+        RETURN;
     END IF;
 
     IF v_cred.estado <> 'emitido' THEN
         RETURN QUERY SELECT TRUE, FALSE, v_cred.estado,
                             ('La credencial no está disponible para canje (estado: ' || v_cred.estado || ').')::TEXT,
+                            v_tipo, v_desc, v_cred.fecha_hora_programada,
+                            v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+        RETURN;
+    END IF;
+
+    IF CURRENT_DATE > CAST(v_cred.fecha_hora_programada AS DATE) THEN
+        RETURN QUERY SELECT TRUE, FALSE, 'vencido'::VARCHAR,
+                            ('La credencial está vencida: su fecha programada fue el ' || TO_CHAR(v_cred.fecha_hora_programada, 'DD/MM/YYYY') || '.')::TEXT,
                             v_tipo, v_desc, v_cred.fecha_hora_programada,
                             v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
         RETURN;
@@ -904,15 +1142,15 @@ BEGIN
         e.titulo,
         e.fecha_activacion,
         e.fecha_vencimiento,
-        e.descripcion,
+        e.descripcion::TEXT,
         e.precio_total,
         e.porcentaje_descuento,
         ROUND(e.precio_total * (1 - e.porcentaje_descuento / 100.0), 2) AS precio_final,
         e.cupo_minimo,
         e.cupo_maximo,
         e.codigo_promocional,
-        c.razon_social AS comercio_promotor,
-        (g.nombres || ' ' || g.apellidos) AS guia_responsable
+        c.razon_social::VARCHAR AS comercio_promotor,
+        (g.nombres || ' ' || g.apellidos)::TEXT AS guia_responsable
     FROM experiencia e
     JOIN comercio c ON c.rif = e.rif_promotor
     JOIN guia g ON g.num_rtn = e.num_rtn_guia AND g.cod_licencia = e.cod_licencia_guia
@@ -935,13 +1173,13 @@ CREATE OR REPLACE FUNCTION fn_evaluaciones_ruta(
     p_nombre_ruta      VARCHAR
 )
 RETURNS TABLE (
-    cod_resena         VARCHAR,
-    calificacion       INTEGER,
-    indice_seguridad   INTEGER,
-    fecha_emision      DATE,
-    opinion            TEXT,
-    visitante          TEXT,
-    fecha_recorrido    TIMESTAMP
+    cod_resena       INTEGER,
+    calificacion     INTEGER,
+    indice_seguridad INTEGER,
+    fecha_emision    DATE,
+    opinion          TEXT,
+    visitante        TEXT,
+    fecha_recorrido  TIMESTAMP
 ) AS $$
 BEGIN
     RETURN QUERY
@@ -950,8 +1188,8 @@ BEGIN
         ev.calificacion,
         ev.indice_seguridad,
         ev.fecha_emision,
-        ev.opinion,
-        (v.nombres || ' ' || v.apellidos) AS visitante,
+        ev.opinion::TEXT,
+        (v.nombres || ' ' || v.apellidos)::TEXT AS visitante,
         r.fecha_hora_fin AS fecha_recorrido
     FROM evaluacion ev
     JOIN recorrido r
@@ -977,7 +1215,7 @@ CREATE OR REPLACE FUNCTION fn_evaluaciones_hito(
     p_nombre_hito      VARCHAR
 )
 RETURNS TABLE (
-    cod_resena       VARCHAR,
+    cod_resena       INTEGER,
     calificacion     INTEGER,
     indice_seguridad INTEGER,
     fecha_emision    DATE,
@@ -992,8 +1230,8 @@ BEGIN
         ev.calificacion,
         ev.indice_seguridad,
         ev.fecha_emision,
-        ev.opinion,
-        (v.nombres || ' ' || v.apellidos) AS visitante,
+        ev.opinion::TEXT,
+        (v.nombres || ' ' || v.apellidos)::TEXT AS visitante,
         vis.fecha_hora AS fecha_visita
     FROM evaluacion ev
     JOIN visita vis
@@ -1015,8 +1253,6 @@ $$ LANGUAGE plpgsql STABLE;
 -- 10. REQ-FVA-03: Alerta de seguridad al planificar una ruta (HU-REP-03)
 -- =============================================
 
--- Devuelve incidencias activas (en hitos, tramos de acceso o tramos de paradas)
--- y hitos con seguridad percibida promedio < 2.5 en los últimos 90 días (>= 5 evaluaciones).
 CREATE OR REPLACE FUNCTION fn_alerta_seguridad_ruta(
     p_nombre_estado    VARCHAR,
     p_nombre_municipio VARCHAR,
@@ -1035,8 +1271,8 @@ BEGIN
     SELECT DISTINCT
         'incidencia_hito'::VARCHAR,
         i.nombre_hito::TEXT,
-        i.severidad,
-        i.narrativa,
+        i.severidad::VARCHAR,
+        i.narrativa::TEXT,
         NULL::NUMERIC
     FROM paso_ruta pr
     JOIN incidencia i
@@ -1054,8 +1290,8 @@ BEGIN
     SELECT DISTINCT
         'incidencia_tramo'::VARCHAR,
         (i.cod_via || ' - Tramo ' || i.num_tramo)::TEXT,
-        i.severidad,
-        i.narrativa,
+        i.severidad::VARCHAR,
+        i.narrativa::TEXT,
         NULL::NUMERIC
     FROM incidencia i
     WHERE i.estado = 'activo'
@@ -1160,12 +1396,18 @@ RETURNS TABLE (
     pct_accesibilidad_fisica NUMERIC,
     distribucion_paises      JSONB
 ) AS $$
+#variable_conflict use_column
 BEGIN
     -- Métricas por RUTA
     RETURN QUERY
     WITH rec_periodo AS (
-        SELECT r.nombre_estado, r.nombre_municipio, r.nombre_ruta,
-               r.tipo_documento, r.num_documento, r.fecha_hora_inicio
+        SELECT
+            r.nombre_estado,
+            r.nombre_municipio,
+            r.nombre_ruta,
+            r.tipo_documento,
+            r.num_documento,
+            r.fecha_hora_inicio
         FROM recorrido r
         WHERE r.fecha_hora_fin IS NOT NULL
           AND (p_nombre_estado    IS NULL OR r.nombre_estado    = p_nombre_estado)
@@ -1174,26 +1416,41 @@ BEGIN
           AND (p_fecha_fin        IS NULL OR CAST(r.fecha_hora_fin AS DATE) <= p_fecha_fin)
     ),
     vis_unicos AS (
-        SELECT DISTINCT rp.nombre_estado, rp.nombre_municipio, rp.nombre_ruta,
-               v.tipo_documento, v.num_documento, v.pais_origen,
-               EXISTS (
-                   SELECT 1 FROM accesibilidad_visitante av
-                   WHERE av.tipo_documento = v.tipo_documento
-                     AND av.num_documento  = v.num_documento
-                     AND av.tipo = 'física'
-               ) AS tiene_acc_fisica
+        SELECT DISTINCT
+            rp.nombre_estado,
+            rp.nombre_municipio,
+            rp.nombre_ruta,
+            v.tipo_documento,
+            v.num_documento,
+            v.pais_origen,
+            EXISTS (
+                SELECT 1 FROM accesibilidad_visitante av
+                WHERE av.tipo_documento = v.tipo_documento
+                  AND av.num_documento  = v.num_documento
+                  AND av.tipo = 'física'
+            ) AS tiene_acc_fisica
         FROM rec_periodo rp
-        JOIN visitante v ON v.tipo_documento = rp.tipo_documento AND v.num_documento = rp.num_documento
+        JOIN visitante v
+          ON v.tipo_documento = rp.tipo_documento
+         AND v.num_documento  = rp.num_documento
     ),
     paises_ruta AS (
-        SELECT nombre_estado, nombre_municipio, nombre_ruta,
-               JSONB_OBJECT_AGG(pais_origen, cnt) AS dist
+        SELECT
+            t.nombre_estado,
+            t.nombre_municipio,
+            t.nombre_ruta,
+            JSONB_OBJECT_AGG(t.pais_origen, t.cnt) AS dist
         FROM (
-            SELECT nombre_estado, nombre_municipio, nombre_ruta, pais_origen, COUNT(*) AS cnt
-            FROM vis_unicos
-            GROUP BY nombre_estado, nombre_municipio, nombre_ruta, pais_origen
+            SELECT
+                vu.nombre_estado,
+                vu.nombre_municipio,
+                vu.nombre_ruta,
+                vu.pais_origen,
+                COUNT(*) AS cnt
+            FROM vis_unicos vu
+            GROUP BY vu.nombre_estado, vu.nombre_municipio, vu.nombre_ruta, vu.pais_origen
         ) t
-        GROUP BY nombre_estado, nombre_municipio, nombre_ruta
+        GROUP BY t.nombre_estado, t.nombre_municipio, t.nombre_ruta
     )
     SELECT
         'Ruta'::VARCHAR,
@@ -1201,33 +1458,57 @@ BEGIN
         rt.nombre_municipio,
         rt.nombre_ruta,
         (SELECT COUNT(*) FROM rec_periodo rp
-         WHERE rp.nombre_estado = rt.nombre_estado AND rp.nombre_municipio = rt.nombre_municipio AND rp.nombre_ruta = rt.nombre_ruta),
+         WHERE rp.nombre_estado = rt.nombre_estado
+           AND rp.nombre_municipio = rt.nombre_municipio
+           AND rp.nombre_ruta = rt.nombre_ruta),
         (SELECT COUNT(*) FROM credencial c
          JOIN experiencia e ON e.titulo = c.titulo_exp AND e.fecha_activacion = c.fecha_act_exp
-         WHERE e.estado_ruta = rt.nombre_estado AND e.municipio_ruta = rt.nombre_municipio AND e.nombre_ruta = rt.nombre_ruta
+         WHERE e.estado_ruta = rt.nombre_estado
+           AND e.municipio_ruta = rt.nombre_municipio
+           AND e.nombre_ruta = rt.nombre_ruta
            AND (p_fecha_inicio IS NULL OR CAST(c.fecha_hora_programada AS DATE) >= p_fecha_inicio)
            AND (p_fecha_fin    IS NULL OR CAST(c.fecha_hora_programada AS DATE) <= p_fecha_fin)),
         (SELECT ROUND(AVG(ev.calificacion)::NUMERIC, 2) FROM evaluacion ev
-         JOIN rec_periodo rp ON rp.tipo_documento = ev.tipo_doc_rec AND rp.num_documento = ev.num_doc_rec AND rp.fecha_hora_inicio = ev.fecha_hora_ini_rec
-         WHERE rp.nombre_estado = rt.nombre_estado AND rp.nombre_municipio = rt.nombre_municipio AND rp.nombre_ruta = rt.nombre_ruta),
+         JOIN rec_periodo rp
+           ON rp.tipo_documento = ev.tipo_doc_rec
+          AND rp.num_documento = ev.num_doc_rec
+          AND rp.fecha_hora_inicio = ev.fecha_hora_ini_rec
+         WHERE rp.nombre_estado = rt.nombre_estado
+           AND rp.nombre_municipio = rt.nombre_municipio
+           AND rp.nombre_ruta = rt.nombre_ruta),
         (SELECT ROUND(AVG(ev.indice_seguridad)::NUMERIC, 2) FROM evaluacion ev
-         JOIN rec_periodo rp ON rp.tipo_documento = ev.tipo_doc_rec AND rp.num_documento = ev.num_doc_rec AND rp.fecha_hora_inicio = ev.fecha_hora_ini_rec
-         WHERE rp.nombre_estado = rt.nombre_estado AND rp.nombre_municipio = rt.nombre_municipio AND rp.nombre_ruta = rt.nombre_ruta),
-        (SELECT COALESCE(ROUND(100.0 * COUNT(*) FILTER (WHERE tiene_acc_fisica) / NULLIF(COUNT(*), 0), 2), 0)
+         JOIN rec_periodo rp
+           ON rp.tipo_documento = ev.tipo_doc_rec
+          AND rp.num_documento = ev.num_doc_rec
+          AND rp.fecha_hora_inicio = ev.fecha_hora_ini_rec
+         WHERE rp.nombre_estado = rt.nombre_estado
+           AND rp.nombre_municipio = rt.nombre_municipio
+           AND rp.nombre_ruta = rt.nombre_ruta),
+        (SELECT COALESCE(ROUND(100.0 * COUNT(*) FILTER (WHERE vu.tiene_acc_fisica) / NULLIF(COUNT(*), 0), 2), 0)
          FROM vis_unicos vu
-         WHERE vu.nombre_estado = rt.nombre_estado AND vu.nombre_municipio = rt.nombre_municipio AND vu.nombre_ruta = rt.nombre_ruta),
+         WHERE vu.nombre_estado = rt.nombre_estado
+           AND vu.nombre_municipio = rt.nombre_municipio
+           AND vu.nombre_ruta = rt.nombre_ruta),
         COALESCE(pr.dist, '{}'::JSONB)
     FROM ruta rt
     LEFT JOIN paises_ruta pr
-      ON pr.nombre_estado = rt.nombre_estado AND pr.nombre_municipio = rt.nombre_municipio AND pr.nombre_ruta = rt.nombre_ruta
+      ON pr.nombre_estado = rt.nombre_estado
+     AND pr.nombre_municipio = rt.nombre_municipio
+     AND pr.nombre_ruta = rt.nombre_ruta
     WHERE (p_nombre_estado    IS NULL OR rt.nombre_estado    = p_nombre_estado)
       AND (p_nombre_municipio IS NULL OR rt.nombre_municipio = p_nombre_municipio);
 
     -- Métricas por HITO
     RETURN QUERY
     WITH vis_periodo AS (
-        SELECT vis.nombre_estado, vis.nombre_municipio, vis.nombre_parroquia, vis.nombre_hito,
-               vis.tipo_documento, vis.num_documento, vis.fecha_hora
+        SELECT
+            vis.nombre_estado,
+            vis.nombre_municipio,
+            vis.nombre_parroquia,
+            vis.nombre_hito,
+            vis.tipo_documento,
+            vis.num_documento,
+            vis.fecha_hora
         FROM visita vis
         WHERE (p_nombre_estado    IS NULL OR vis.nombre_estado    = p_nombre_estado)
           AND (p_nombre_municipio IS NULL OR vis.nombre_municipio = p_nombre_municipio)
@@ -1235,26 +1516,44 @@ BEGIN
           AND (p_fecha_fin        IS NULL OR CAST(vis.fecha_hora AS DATE) <= p_fecha_fin)
     ),
     vis_unicos_h AS (
-        SELECT DISTINCT vp.nombre_estado, vp.nombre_municipio, vp.nombre_parroquia, vp.nombre_hito,
-               v.tipo_documento, v.num_documento, v.pais_origen,
-               EXISTS (
-                   SELECT 1 FROM accesibilidad_visitante av
-                   WHERE av.tipo_documento = v.tipo_documento
-                     AND av.num_documento  = v.num_documento
-                     AND av.tipo = 'física'
-               ) AS tiene_acc_fisica
+        SELECT DISTINCT
+            vp.nombre_estado,
+            vp.nombre_municipio,
+            vp.nombre_parroquia,
+            vp.nombre_hito,
+            v.tipo_documento,
+            v.num_documento,
+            v.pais_origen,
+            EXISTS (
+                SELECT 1 FROM accesibilidad_visitante av
+                WHERE av.tipo_documento = v.tipo_documento
+                  AND av.num_documento  = v.num_documento
+                  AND av.tipo = 'física'
+            ) AS tiene_acc_fisica
         FROM vis_periodo vp
-        JOIN visitante v ON v.tipo_documento = vp.tipo_documento AND v.num_documento = vp.num_documento
+        JOIN visitante v
+          ON v.tipo_documento = vp.tipo_documento
+         AND v.num_documento  = vp.num_documento
     ),
     paises_hito AS (
-        SELECT nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito,
-               JSONB_OBJECT_AGG(pais_origen, cnt) AS dist
+        SELECT
+            th.nombre_estado,
+            th.nombre_municipio,
+            th.nombre_parroquia,
+            th.nombre_hito,
+            JSONB_OBJECT_AGG(th.pais_origen, th.cnt) AS dist
         FROM (
-            SELECT nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito, pais_origen, COUNT(*) AS cnt
-            FROM vis_unicos_h
-            GROUP BY nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito, pais_origen
-        ) t
-        GROUP BY nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito
+            SELECT
+                vh.nombre_estado,
+                vh.nombre_municipio,
+                vh.nombre_parroquia,
+                vh.nombre_hito,
+                vh.pais_origen,
+                COUNT(*) AS cnt
+            FROM vis_unicos_h vh
+            GROUP BY vh.nombre_estado, vh.nombre_municipio, vh.nombre_parroquia, vh.nombre_hito, vh.pais_origen
+        ) th
+        GROUP BY th.nombre_estado, th.nombre_municipio, th.nombre_parroquia, th.nombre_hito
     )
     SELECT
         'Hito'::VARCHAR,
@@ -1262,30 +1561,48 @@ BEGIN
         h.nombre_municipio,
         h.nombre_hito,
         (SELECT COUNT(*) FROM vis_periodo vp
-         WHERE vp.nombre_estado = h.nombre_estado AND vp.nombre_municipio = h.nombre_municipio
-           AND vp.nombre_parroquia = h.nombre_parroquia AND vp.nombre_hito = h.nombre_hito),
+         WHERE vp.nombre_estado = h.nombre_estado
+           AND vp.nombre_municipio = h.nombre_municipio
+           AND vp.nombre_parroquia = h.nombre_parroquia
+           AND vp.nombre_hito = h.nombre_hito),
         (SELECT COUNT(*) FROM credencial c
-         WHERE c.estado_hito = h.nombre_estado AND c.municipio_hito = h.nombre_municipio
-           AND c.parroquia_hito = h.nombre_parroquia AND c.nombre_hito = h.nombre_hito
+         WHERE c.estado_hito = h.nombre_estado
+           AND c.municipio_hito = h.nombre_municipio
+           AND c.parroquia_hito = h.nombre_parroquia
+           AND c.nombre_hito = h.nombre_hito
            AND (p_fecha_inicio IS NULL OR CAST(c.fecha_hora_programada AS DATE) >= p_fecha_inicio)
            AND (p_fecha_fin    IS NULL OR CAST(c.fecha_hora_programada AS DATE) <= p_fecha_fin)),
         (SELECT ROUND(AVG(ev.calificacion)::NUMERIC, 2) FROM evaluacion ev
-         JOIN vis_periodo vp ON vp.tipo_documento = ev.tipo_doc_vis AND vp.num_documento = ev.num_doc_vis AND vp.fecha_hora = ev.fecha_hora_vis
-         WHERE vp.nombre_estado = h.nombre_estado AND vp.nombre_municipio = h.nombre_municipio
-           AND vp.nombre_parroquia = h.nombre_parroquia AND vp.nombre_hito = h.nombre_hito),
+         JOIN vis_periodo vp
+           ON vp.tipo_documento = ev.tipo_doc_vis
+          AND vp.num_documento = ev.num_doc_vis
+          AND vp.fecha_hora = ev.fecha_hora_vis
+         WHERE vp.nombre_estado = h.nombre_estado
+           AND vp.nombre_municipio = h.nombre_municipio
+           AND vp.nombre_parroquia = h.nombre_parroquia
+           AND vp.nombre_hito = h.nombre_hito),
         (SELECT ROUND(AVG(ev.indice_seguridad)::NUMERIC, 2) FROM evaluacion ev
-         JOIN vis_periodo vp ON vp.tipo_documento = ev.tipo_doc_vis AND vp.num_documento = ev.num_doc_vis AND vp.fecha_hora = ev.fecha_hora_vis
-         WHERE vp.nombre_estado = h.nombre_estado AND vp.nombre_municipio = h.nombre_municipio
-           AND vp.nombre_parroquia = h.nombre_parroquia AND vp.nombre_hito = h.nombre_hito),
-        (SELECT COALESCE(ROUND(100.0 * COUNT(*) FILTER (WHERE tiene_acc_fisica) / NULLIF(COUNT(*), 0), 2), 0)
-         FROM vis_unicos_h vu
-         WHERE vu.nombre_estado = h.nombre_estado AND vu.nombre_municipio = h.nombre_municipio
-           AND vu.nombre_parroquia = h.nombre_parroquia AND vu.nombre_hito = h.nombre_hito),
+         JOIN vis_periodo vp
+           ON vp.tipo_documento = ev.tipo_doc_vis
+          AND vp.num_documento = ev.num_doc_vis
+          AND vp.fecha_hora = ev.fecha_hora_vis
+         WHERE vp.nombre_estado = h.nombre_estado
+           AND vp.nombre_municipio = h.nombre_municipio
+           AND vp.nombre_parroquia = h.nombre_parroquia
+           AND vp.nombre_hito = h.nombre_hito),
+        (SELECT COALESCE(ROUND(100.0 * COUNT(*) FILTER (WHERE vh.tiene_acc_fisica) / NULLIF(COUNT(*), 0), 2), 0)
+         FROM vis_unicos_h vh
+         WHERE vh.nombre_estado = h.nombre_estado
+           AND vh.nombre_municipio = h.nombre_municipio
+           AND vh.nombre_parroquia = h.nombre_parroquia
+           AND vh.nombre_hito = h.nombre_hito),
         COALESCE(ph.dist, '{}'::JSONB)
     FROM hito h
     LEFT JOIN paises_hito ph
-      ON ph.nombre_estado = h.nombre_estado AND ph.nombre_municipio = h.nombre_municipio
-     AND ph.nombre_parroquia = h.nombre_parroquia AND ph.nombre_hito = h.nombre_hito
+      ON ph.nombre_estado = h.nombre_estado
+     AND ph.nombre_municipio = h.nombre_municipio
+     AND ph.nombre_parroquia = h.nombre_parroquia
+     AND ph.nombre_hito = h.nombre_hito
     WHERE (p_nombre_estado    IS NULL OR h.nombre_estado    = p_nombre_estado)
       AND (p_nombre_municipio IS NULL OR h.nombre_municipio = p_nombre_municipio);
 END;

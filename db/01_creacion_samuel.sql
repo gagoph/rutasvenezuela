@@ -346,16 +346,15 @@ CREATE TABLE credencial (
          AND parroquia_hito IS NULL AND nombre_hito IS NULL
          AND rif_servicio IS NULL AND titulo_exp IS NOT NULL AND fecha_act_exp IS NOT NULL)
     ),
-    -- Restricción 53: canjeada si y solo si tiene fecha_hora_canje y la valida exactamente un comercio o un guía
-    CONSTRAINT ck_credencial_canje_y_validador CHECK (
-        (estado = 'canjeado' AND fecha_hora_canje IS NOT NULL AND (
-            (rif_validador IS NOT NULL AND rtn_validador IS NULL AND licencia_validador IS NULL)
-            OR
-            (rif_validador IS NULL AND rtn_validador IS NOT NULL AND licencia_validador IS NOT NULL)
-        ))
+   -- Restricción 53: toda credencial es validada por exactamente un comercio o un guía (desde su emisión)
+    CONSTRAINT ck_credencial_validador CHECK (
+        (rif_validador IS NOT NULL AND rtn_validador IS NULL AND licencia_validador IS NULL)
         OR
-        (estado <> 'canjeado' AND fecha_hora_canje IS NULL
-         AND rif_validador IS NULL AND rtn_validador IS NULL AND licencia_validador IS NULL)
+        (rif_validador IS NULL AND rtn_validador IS NOT NULL AND licencia_validador IS NOT NULL)
+    ),
+    -- Restricción 54: está canjeada si y solo si tiene fecha y hora de canje
+    CONSTRAINT ck_credencial_canje_estado CHECK (
+        (estado = 'canjeado') = (fecha_hora_canje IS NOT NULL)
     ),
     -- Restricción 55: se canjea en la fecha programada
     CONSTRAINT ck_credencial_fecha_canje CHECK (
