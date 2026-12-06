@@ -671,3 +671,622 @@ LEFT JOIN clasifica cl
    AND cl.nombre_parroquia = h.nombre_parroquia
    AND cl.nombre_hito      = h.nombre_hito
 GROUP BY h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre_hito;
+
+-- CONSULTAS COMPLEJAS, FUNCIONALIDADES DE VALOR AGREGADO Y REPORTES (PL/pgSQL)
+-- Requisitos cubiertos: REQ-CON-04, REQ-CON-05, REQ-CON-07, REQ-FVA-03, REQ-REP-02
+
+-- =============================================
+-- 7. REQ-CON-05: Visor de Realidad Aumentada por proximidad 3D (HU-TER-04)
+-- =============================================
+
+-- Calcula la distancia 3D en metros (Haversine horizontal + diferencia vertical)
+-- usando elevación del hito + altitud_suelo del anclaje, y devuelve los anclajes
+-- cuyo radio_activacion cubre la posición actual de la cámara.
+CREATE OR REPLACE FUNCTION fn_anclajes_ra_cercanos(
+    p_latitud   NUMERIC,
+    p_longitud  NUMERIC,
+    p_elevacion NUMERIC
+)
+RETURNS TABLE (
+    nombre_estado       VARCHAR,
+    nombre_municipio    VARCHAR,
+    nombre_parroquia    VARCHAR,
+    nombre_hito         VARCHAR,
+    num_anclaje         INTEGER,
+    id_recurso_3d       VARCHAR,
+    latitud             NUMERIC,
+    longitud            NUMERIC,
+    altitud_snm         NUMERIC,
+    azimut              NUMERIC,
+    inclinacion         NUMERIC,
+    rotacion            NUMERIC,
+    radio_activacion    NUMERIC,
+    escala              NUMERIC,
+    distancia_3d_metros NUMERIC,
+    hipervinculos       TEXT[]
+) AS $$
+BEGIN
+    RETURN QUERY
+    WITH calculos AS (
+        SELECT
+            pa.nombre_estado,
+            pa.nombre_municipio,
+            pa.nombre_parroquia,
+            pa.nombre_hito,
+            pa.num_anclaje,
+            pa.id_recurso_3d,
+            pa.latitud,
+            pa.longitud,
+            (h.elevacion + pa.altitud_suelo) AS altitud_snm,
+            pa.azimut,
+            pa.inclinacion,
+            pa.rotacion,
+            pa.radio_activacion,
+            pa.escala,
+            -- Distancia horizontal (Haversine, R = 6371000 m)
+            (2 * 6371000 * ASIN(SQRT(
+                POWER(SIN(RADIANS(pa.latitud - p_latitud) / 2), 2) +
+                COS(RADIANS(p_latitud)) * COS(RADIANS(pa.latitud)) *
+                POWER(SIN(RADIANS(pa.longitud - p_longitud) / 2), 2)
+            ))) AS dist_horiz,
+            -- Diferencia vertical en metros
+            ((h.elevacion + pa.altitud_suelo) - p_elevacion) AS dist_vert
+        FROM punto_anclaje pa
+        JOIN hito h
+          ON h.nombre_estado    = pa.nombre_estado
+         AND h.nombre_municipio = pa.nombre_municipio
+         AND h.nombre_parroquia = pa.nombre_parroquia
+         AND h.nombre_hito      = pa.nombre_hito
+        WHERE h.estado_operativo <> 'cerrado permanentemente'
+    )
+    SELECT
+        c.nombre_estado,
+        c.nombre_municipio,
+        c.nombre_parroquia,
+        c.nombre_hito,
+        c.num_anclaje,
+        c.id_recurso_3d,
+        c.latitud,
+        c.longitud,
+        c.altitud_snm,
+        c.azimut,
+        c.inclinacion,
+        c.rotacion,
+        c.radio_activacion,
+        c.escala,
+        ROUND(SQRT(POWER(c.dist_horiz, 2) + POWER(c.dist_vert, 2))::NUMERIC, 2) AS distancia_3d_metros,
+        COALESCE(
+            ARRAY(
+                SELECT ha.hipervinculo
+                FROM hipervinculo_anclaje ha
+                WHERE ha.nombre_estado    = c.nombre_estado
+                  AND ha.nombre_municipio = c.nombre_municipio
+                  AND ha.nombre_parroquia = c.nombre_parroquia
+                  AND ha.nombre_hito      = c.nombre_hito
+                  AND ha.num_anclaje      = c.num_anclaje
+                ORDER BY ha.hipervinculo
+            ),
+            ARRAY[]::TEXT[]
+        ) AS hipervinculos
+    FROM calculos c
+    WHERE SQRT(POWER(c.dist_horiz, 2) + POWER(c.dist_vert, 2)) <= c.radio_activacion
+    ORDER BY distancia_3d_metros ASC;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- 8. REQ-CON-07: Verificación de credenciales y promociones vigentes (HU-COM-03)
+-- =============================================
+
+-- Verifica sin modificar datos si una credencial es auténtica y canjeable en el momento actual.
+CREATE OR REPLACE FUNCTION fn_verificar_credencial(p_cod_verificacion VARCHAR)
+RETURNS TABLE (
+    existe                 BOOLEAN,
+    es_canjeable           BOOLEAN,
+    estado_actual          VARCHAR,
+    motivo                 TEXT,
+    tipo_reserva           VARCHAR,
+    descripcion_reserva    TEXT,
+    fecha_hora_programada  TIMESTAMP,
+    cantidad_beneficiarios INTEGER,
+    monto_abonado          NUMERIC
+) AS $$
+DECLARE
+    v_cred  credencial%ROWTYPE;
+    v_dia   VARCHAR;
+    v_hora  TIME := CURRENT_TIME;
+    v_libre BOOLEAN;
+    v_tipo  VARCHAR;
+    v_desc  TEXT;
+BEGIN
+    SELECT * INTO v_cred
+    FROM credencial
+    WHERE cod_verificacion = p_cod_verificacion;
+
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT FALSE, FALSE, NULL::VARCHAR, 'Código de verificación no encontrado.'::TEXT,
+                            NULL::VARCHAR, NULL::TEXT, NULL::TIMESTAMP, NULL::INTEGER, NULL::NUMERIC;
+        RETURN;
+    END IF;
+
+    IF v_cred.nombre_hito IS NOT NULL THEN
+        v_tipo := 'hito';
+        v_desc := v_cred.nombre_hito || ' (' || v_cred.parroquia_hito || ', ' || v_cred.municipio_hito || ')';
+    ELSIF v_cred.rif_servicio IS NOT NULL THEN
+        v_tipo := 'servicio';
+        SELECT razon_social INTO v_desc FROM comercio WHERE rif = v_cred.rif_servicio;
+    ELSE
+        v_tipo := 'experiencia';
+        v_desc := v_cred.titulo_exp;
+    END IF;
+
+    IF v_cred.estado <> 'emitido' THEN
+        RETURN QUERY SELECT TRUE, FALSE, v_cred.estado,
+                            ('La credencial no está disponible para canje (estado: ' || v_cred.estado || ').')::TEXT,
+                            v_tipo, v_desc, v_cred.fecha_hora_programada,
+                            v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+        RETURN;
+    END IF;
+
+    IF CAST(v_cred.fecha_hora_programada AS DATE) <> CURRENT_DATE THEN
+        RETURN QUERY SELECT TRUE, FALSE, v_cred.estado,
+                            ('La fecha programada es ' || TO_CHAR(v_cred.fecha_hora_programada, 'DD/MM/YYYY') || ', no hoy.')::TEXT,
+                            v_tipo, v_desc, v_cred.fecha_hora_programada,
+                            v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+        RETURN;
+    END IF;
+
+    v_dia := fn_dia_semana_es(CURRENT_DATE);
+
+    -- Validar horario operativo si es hito (no libre acceso) o servicio comercial
+    IF v_cred.nombre_hito IS NOT NULL THEN
+        SELECT libre_acceso INTO v_libre
+        FROM hito
+        WHERE nombre_estado = v_cred.estado_hito AND nombre_municipio = v_cred.municipio_hito
+          AND nombre_parroquia = v_cred.parroquia_hito AND nombre_hito = v_cred.nombre_hito;
+
+        IF v_libre IS FALSE AND NOT EXISTS (
+            SELECT 1 FROM horario_hito hh
+            WHERE hh.nombre_estado = v_cred.estado_hito AND hh.nombre_municipio = v_cred.municipio_hito
+              AND hh.nombre_parroquia = v_cred.parroquia_hito AND hh.nombre_hito = v_cred.nombre_hito
+              AND hh.dia_semana = v_dia AND v_hora BETWEEN hh.hora_apertura AND hh.hora_cierre
+        ) THEN
+            RETURN QUERY SELECT TRUE, FALSE, v_cred.estado,
+                                'Fuera del horario de visita autorizado del hito para hoy.'::TEXT,
+                                v_tipo, v_desc, v_cred.fecha_hora_programada,
+                                v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+            RETURN;
+        END IF;
+    ELSIF v_cred.rif_servicio IS NOT NULL THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM horario_comercio hc
+            WHERE hc.rif = v_cred.rif_servicio AND hc.dia_semana = v_dia
+              AND v_hora BETWEEN hc.hora_apert AND hc.hora_cierr
+        ) THEN
+            RETURN QUERY SELECT TRUE, FALSE, v_cred.estado,
+                                'Fuera del horario comercial autorizado para hoy.'::TEXT,
+                                v_tipo, v_desc, v_cred.fecha_hora_programada,
+                                v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+            RETURN;
+        END IF;
+    END IF;
+
+    RETURN QUERY SELECT TRUE, TRUE, v_cred.estado, 'Credencial válida y canjeable ahora.'::TEXT,
+                        v_tipo, v_desc, v_cred.fecha_hora_programada,
+                        v_cred.cantidad_beneficiarios, v_cred.monto_abonado;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- Experiencias promocionales vigentes aplicables a una ruta específica.
+CREATE OR REPLACE FUNCTION fn_promociones_vigentes_ruta(
+    p_nombre_estado    VARCHAR,
+    p_nombre_municipio VARCHAR,
+    p_nombre_ruta      VARCHAR,
+    p_fecha            DATE DEFAULT CURRENT_DATE
+)
+RETURNS TABLE (
+    titulo               VARCHAR,
+    fecha_activacion     DATE,
+    fecha_vencimiento    DATE,
+    descripcion          TEXT,
+    precio_total         NUMERIC,
+    porcentaje_descuento NUMERIC,
+    precio_final         NUMERIC,
+    cupo_minimo          INTEGER,
+    cupo_maximo          INTEGER,
+    codigo_promocional   VARCHAR,
+    comercio_promotor    VARCHAR,
+    guia_responsable     TEXT
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        e.titulo,
+        e.fecha_activacion,
+        e.fecha_vencimiento,
+        e.descripcion,
+        e.precio_total,
+        e.porcentaje_descuento,
+        ROUND(e.precio_total * (1 - e.porcentaje_descuento / 100.0), 2) AS precio_final,
+        e.cupo_minimo,
+        e.cupo_maximo,
+        e.codigo_promocional,
+        c.razon_social AS comercio_promotor,
+        (g.nombres || ' ' || g.apellidos) AS guia_responsable
+    FROM experiencia e
+    JOIN comercio c ON c.rif = e.rif_promotor
+    JOIN guia g ON g.num_rtn = e.num_rtn_guia AND g.cod_licencia = e.cod_licencia_guia
+    WHERE e.estado_ruta    = p_nombre_estado
+      AND e.municipio_ruta = p_nombre_municipio
+      AND e.nombre_ruta    = p_nombre_ruta
+      AND p_fecha BETWEEN e.fecha_activacion AND e.fecha_vencimiento
+    ORDER BY e.fecha_vencimiento ASC;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- 9. REQ-CON-04: Valoraciones y seguridad percibida verificadas (HU-REP-03)
+-- =============================================
+
+-- Evaluaciones verificadas de una ruta (respaldadas por recorrido completado).
+CREATE OR REPLACE FUNCTION fn_evaluaciones_ruta(
+    p_nombre_estado    VARCHAR,
+    p_nombre_municipio VARCHAR,
+    p_nombre_ruta      VARCHAR
+)
+RETURNS TABLE (
+    cod_resena         VARCHAR,
+    calificacion       INTEGER,
+    indice_seguridad   INTEGER,
+    fecha_emision      DATE,
+    opinion            TEXT,
+    visitante          TEXT,
+    fecha_recorrido    TIMESTAMP
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        ev.cod_resena,
+        ev.calificacion,
+        ev.indice_seguridad,
+        ev.fecha_emision,
+        ev.opinion,
+        (v.nombres || ' ' || v.apellidos) AS visitante,
+        r.fecha_hora_fin AS fecha_recorrido
+    FROM evaluacion ev
+    JOIN recorrido r
+      ON r.tipo_documento    = ev.tipo_doc_rec
+     AND r.num_documento     = ev.num_doc_rec
+     AND r.fecha_hora_inicio = ev.fecha_hora_ini_rec
+    JOIN visitante v
+      ON v.tipo_documento = r.tipo_documento
+     AND v.num_documento  = r.num_documento
+    WHERE r.nombre_estado    = p_nombre_estado
+      AND r.nombre_municipio = p_nombre_municipio
+      AND r.nombre_ruta      = p_nombre_ruta
+      AND r.fecha_hora_fin IS NOT NULL
+    ORDER BY ev.fecha_emision DESC;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- Evaluaciones verificadas de un hito (respaldadas por visita registrada).
+CREATE OR REPLACE FUNCTION fn_evaluaciones_hito(
+    p_nombre_estado    VARCHAR,
+    p_nombre_municipio VARCHAR,
+    p_nombre_parroquia VARCHAR,
+    p_nombre_hito      VARCHAR
+)
+RETURNS TABLE (
+    cod_resena       VARCHAR,
+    calificacion     INTEGER,
+    indice_seguridad INTEGER,
+    fecha_emision    DATE,
+    opinion          TEXT,
+    visitante        TEXT,
+    fecha_visita     TIMESTAMP
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        ev.cod_resena,
+        ev.calificacion,
+        ev.indice_seguridad,
+        ev.fecha_emision,
+        ev.opinion,
+        (v.nombres || ' ' || v.apellidos) AS visitante,
+        vis.fecha_hora AS fecha_visita
+    FROM evaluacion ev
+    JOIN visita vis
+      ON vis.tipo_documento = ev.tipo_doc_vis
+     AND vis.num_documento  = ev.num_doc_vis
+     AND vis.fecha_hora     = ev.fecha_hora_vis
+    JOIN visitante v
+      ON v.tipo_documento = vis.tipo_documento
+     AND v.num_documento  = vis.num_documento
+    WHERE vis.nombre_estado    = p_nombre_estado
+      AND vis.nombre_municipio = p_nombre_municipio
+      AND vis.nombre_parroquia = p_nombre_parroquia
+      AND vis.nombre_hito      = p_nombre_hito
+    ORDER BY ev.fecha_emision DESC;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- 10. REQ-FVA-03: Alerta de seguridad al planificar una ruta (HU-REP-03)
+-- =============================================
+
+-- Devuelve incidencias activas (en hitos, tramos de acceso o tramos de paradas)
+-- y hitos con seguridad percibida promedio < 2.5 en los últimos 90 días (>= 5 evaluaciones).
+CREATE OR REPLACE FUNCTION fn_alerta_seguridad_ruta(
+    p_nombre_estado    VARCHAR,
+    p_nombre_municipio VARCHAR,
+    p_nombre_ruta      VARCHAR
+)
+RETURNS TABLE (
+    tipo_alerta     VARCHAR,
+    elemento        TEXT,
+    severidad       VARCHAR,
+    detalle         TEXT,
+    valor_seguridad NUMERIC
+) AS $$
+BEGIN
+    -- 1) Incidencias activas sobre hitos de la ruta
+    RETURN QUERY
+    SELECT DISTINCT
+        'incidencia_hito'::VARCHAR,
+        i.nombre_hito::TEXT,
+        i.severidad,
+        i.narrativa,
+        NULL::NUMERIC
+    FROM paso_ruta pr
+    JOIN incidencia i
+      ON i.estado_hito    = pr.estado_hito
+     AND i.municipio_hito = pr.municipio_hito
+     AND i.parroquia_hito = pr.parroquia_hito
+     AND i.nombre_hito    = pr.nombre_hito
+    WHERE pr.nombre_estado    = p_nombre_estado
+      AND pr.nombre_municipio = p_nombre_municipio
+      AND pr.nombre_ruta      = p_nombre_ruta
+      AND i.estado            = 'activo';
+
+    -- 2) Incidencias activas en tramos de acceso de hitos o tramos de paradas de la ruta
+    RETURN QUERY
+    SELECT DISTINCT
+        'incidencia_tramo'::VARCHAR,
+        (i.cod_via || ' - Tramo ' || i.num_tramo)::TEXT,
+        i.severidad,
+        i.narrativa,
+        NULL::NUMERIC
+    FROM incidencia i
+    WHERE i.estado = 'activo'
+      AND (
+          EXISTS (
+              SELECT 1 FROM paso_ruta pr
+              JOIN accede_por ap
+                ON ap.nombre_estado    = pr.estado_hito
+               AND ap.nombre_municipio = pr.municipio_hito
+               AND ap.nombre_parroquia = pr.parroquia_hito
+               AND ap.nombre_hito      = pr.nombre_hito
+              WHERE pr.nombre_estado    = p_nombre_estado
+                AND pr.nombre_municipio = p_nombre_municipio
+                AND pr.nombre_ruta      = p_nombre_ruta
+                AND ap.cod_via          = i.cod_via
+                AND ap.num_tramo        = i.num_tramo
+          )
+          OR EXISTS (
+              SELECT 1 FROM paso_ruta pr
+              JOIN parada p ON p.cod_terminal = pr.cod_parada
+              WHERE pr.nombre_estado    = p_nombre_estado
+                AND pr.nombre_municipio = p_nombre_municipio
+                AND pr.nombre_ruta      = p_nombre_ruta
+                AND p.cod_via           = i.cod_via
+                AND p.num_tramo         = i.num_tramo
+          )
+      );
+
+    -- 3) Hitos de la ruta con seguridad percibida promedio < 2.5 en los últimos 90 días (>= 5 reseñas)
+    RETURN QUERY
+    SELECT
+        'baja_seguridad_hito'::VARCHAR,
+        vis.nombre_hito::TEXT,
+        'alerta'::VARCHAR,
+        ('Seguridad percibida promedio baja en los últimos 90 días (' || COUNT(*) || ' evaluaciones).')::TEXT,
+        ROUND(AVG(ev.indice_seguridad)::NUMERIC, 2)
+    FROM paso_ruta pr
+    JOIN visita vis
+      ON vis.nombre_estado    = pr.estado_hito
+     AND vis.nombre_municipio = pr.municipio_hito
+     AND vis.nombre_parroquia = pr.parroquia_hito
+     AND vis.nombre_hito      = pr.nombre_hito
+    JOIN evaluacion ev
+      ON ev.tipo_doc_vis   = vis.tipo_documento
+     AND ev.num_doc_vis    = vis.num_documento
+     AND ev.fecha_hora_vis = vis.fecha_hora
+    WHERE pr.nombre_estado    = p_nombre_estado
+      AND pr.nombre_municipio = p_nombre_municipio
+      AND pr.nombre_ruta      = p_nombre_ruta
+      AND ev.fecha_emision   >= (CURRENT_DATE - INTERVAL '90 days')
+    GROUP BY vis.nombre_estado, vis.nombre_municipio, vis.nombre_parroquia, vis.nombre_hito
+    HAVING COUNT(*) >= 5 AND AVG(ev.indice_seguridad) < 2.5;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- Índice promedio de seguridad percibida de la ruta.
+CREATE OR REPLACE FUNCTION fn_seguridad_promedio_ruta(
+    p_nombre_estado    VARCHAR,
+    p_nombre_municipio VARCHAR,
+    p_nombre_ruta      VARCHAR
+)
+RETURNS TABLE (
+    seguridad_promedio NUMERIC,
+    total_evaluaciones BIGINT
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        ROUND(AVG(ev.indice_seguridad)::NUMERIC, 2) AS seguridad_promedio,
+        COUNT(ev.cod_resena) AS total_evaluaciones
+    FROM evaluacion ev
+    JOIN recorrido r
+      ON r.tipo_documento    = ev.tipo_doc_rec
+     AND r.num_documento     = ev.num_doc_rec
+     AND r.fecha_hora_inicio = ev.fecha_hora_ini_rec
+    WHERE r.nombre_estado    = p_nombre_estado
+      AND r.nombre_municipio = p_nombre_municipio
+      AND r.nombre_ruta      = p_nombre_ruta
+      AND r.fecha_hora_fin IS NOT NULL;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- 11. REQ-REP-02: Reporte de Afluencia, Calidad y Seguridad Percibida por Región (HU-REP-03)
+-- =============================================
+
+CREATE OR REPLACE FUNCTION fn_reporte_afluencia_seguridad(
+    p_nombre_estado    VARCHAR DEFAULT NULL,
+    p_nombre_municipio VARCHAR DEFAULT NULL,
+    p_fecha_inicio     DATE    DEFAULT NULL,
+    p_fecha_fin        DATE    DEFAULT NULL
+)
+RETURNS TABLE (
+    tipo_elemento            VARCHAR,
+    nombre_estado            VARCHAR,
+    nombre_municipio         VARCHAR,
+    nombre_elemento          VARCHAR,
+    total_actividad          BIGINT,
+    credenciales_emitidas    BIGINT,
+    calificacion_promedio    NUMERIC,
+    seguridad_promedio       NUMERIC,
+    pct_accesibilidad_fisica NUMERIC,
+    distribucion_paises      JSONB
+) AS $$
+BEGIN
+    -- Métricas por RUTA
+    RETURN QUERY
+    WITH rec_periodo AS (
+        SELECT r.nombre_estado, r.nombre_municipio, r.nombre_ruta,
+               r.tipo_documento, r.num_documento, r.fecha_hora_inicio
+        FROM recorrido r
+        WHERE r.fecha_hora_fin IS NOT NULL
+          AND (p_nombre_estado    IS NULL OR r.nombre_estado    = p_nombre_estado)
+          AND (p_nombre_municipio IS NULL OR r.nombre_municipio = p_nombre_municipio)
+          AND (p_fecha_inicio     IS NULL OR CAST(r.fecha_hora_fin AS DATE) >= p_fecha_inicio)
+          AND (p_fecha_fin        IS NULL OR CAST(r.fecha_hora_fin AS DATE) <= p_fecha_fin)
+    ),
+    vis_unicos AS (
+        SELECT DISTINCT rp.nombre_estado, rp.nombre_municipio, rp.nombre_ruta,
+               v.tipo_documento, v.num_documento, v.pais_origen,
+               EXISTS (
+                   SELECT 1 FROM accesibilidad_visitante av
+                   WHERE av.tipo_documento = v.tipo_documento
+                     AND av.num_documento  = v.num_documento
+                     AND av.tipo = 'física'
+               ) AS tiene_acc_fisica
+        FROM rec_periodo rp
+        JOIN visitante v ON v.tipo_documento = rp.tipo_documento AND v.num_documento = rp.num_documento
+    ),
+    paises_ruta AS (
+        SELECT nombre_estado, nombre_municipio, nombre_ruta,
+               JSONB_OBJECT_AGG(pais_origen, cnt) AS dist
+        FROM (
+            SELECT nombre_estado, nombre_municipio, nombre_ruta, pais_origen, COUNT(*) AS cnt
+            FROM vis_unicos
+            GROUP BY nombre_estado, nombre_municipio, nombre_ruta, pais_origen
+        ) t
+        GROUP BY nombre_estado, nombre_municipio, nombre_ruta
+    )
+    SELECT
+        'Ruta'::VARCHAR,
+        rt.nombre_estado,
+        rt.nombre_municipio,
+        rt.nombre_ruta,
+        (SELECT COUNT(*) FROM rec_periodo rp
+         WHERE rp.nombre_estado = rt.nombre_estado AND rp.nombre_municipio = rt.nombre_municipio AND rp.nombre_ruta = rt.nombre_ruta),
+        (SELECT COUNT(*) FROM credencial c
+         JOIN experiencia e ON e.titulo = c.titulo_exp AND e.fecha_activacion = c.fecha_act_exp
+         WHERE e.estado_ruta = rt.nombre_estado AND e.municipio_ruta = rt.nombre_municipio AND e.nombre_ruta = rt.nombre_ruta
+           AND (p_fecha_inicio IS NULL OR CAST(c.fecha_hora_programada AS DATE) >= p_fecha_inicio)
+           AND (p_fecha_fin    IS NULL OR CAST(c.fecha_hora_programada AS DATE) <= p_fecha_fin)),
+        (SELECT ROUND(AVG(ev.calificacion)::NUMERIC, 2) FROM evaluacion ev
+         JOIN rec_periodo rp ON rp.tipo_documento = ev.tipo_doc_rec AND rp.num_documento = ev.num_doc_rec AND rp.fecha_hora_inicio = ev.fecha_hora_ini_rec
+         WHERE rp.nombre_estado = rt.nombre_estado AND rp.nombre_municipio = rt.nombre_municipio AND rp.nombre_ruta = rt.nombre_ruta),
+        (SELECT ROUND(AVG(ev.indice_seguridad)::NUMERIC, 2) FROM evaluacion ev
+         JOIN rec_periodo rp ON rp.tipo_documento = ev.tipo_doc_rec AND rp.num_documento = ev.num_doc_rec AND rp.fecha_hora_inicio = ev.fecha_hora_ini_rec
+         WHERE rp.nombre_estado = rt.nombre_estado AND rp.nombre_municipio = rt.nombre_municipio AND rp.nombre_ruta = rt.nombre_ruta),
+        (SELECT COALESCE(ROUND(100.0 * COUNT(*) FILTER (WHERE tiene_acc_fisica) / NULLIF(COUNT(*), 0), 2), 0)
+         FROM vis_unicos vu
+         WHERE vu.nombre_estado = rt.nombre_estado AND vu.nombre_municipio = rt.nombre_municipio AND vu.nombre_ruta = rt.nombre_ruta),
+        COALESCE(pr.dist, '{}'::JSONB)
+    FROM ruta rt
+    LEFT JOIN paises_ruta pr
+      ON pr.nombre_estado = rt.nombre_estado AND pr.nombre_municipio = rt.nombre_municipio AND pr.nombre_ruta = rt.nombre_ruta
+    WHERE (p_nombre_estado    IS NULL OR rt.nombre_estado    = p_nombre_estado)
+      AND (p_nombre_municipio IS NULL OR rt.nombre_municipio = p_nombre_municipio);
+
+    -- Métricas por HITO
+    RETURN QUERY
+    WITH vis_periodo AS (
+        SELECT vis.nombre_estado, vis.nombre_municipio, vis.nombre_parroquia, vis.nombre_hito,
+               vis.tipo_documento, vis.num_documento, vis.fecha_hora
+        FROM visita vis
+        WHERE (p_nombre_estado    IS NULL OR vis.nombre_estado    = p_nombre_estado)
+          AND (p_nombre_municipio IS NULL OR vis.nombre_municipio = p_nombre_municipio)
+          AND (p_fecha_inicio     IS NULL OR CAST(vis.fecha_hora AS DATE) >= p_fecha_inicio)
+          AND (p_fecha_fin        IS NULL OR CAST(vis.fecha_hora AS DATE) <= p_fecha_fin)
+    ),
+    vis_unicos_h AS (
+        SELECT DISTINCT vp.nombre_estado, vp.nombre_municipio, vp.nombre_parroquia, vp.nombre_hito,
+               v.tipo_documento, v.num_documento, v.pais_origen,
+               EXISTS (
+                   SELECT 1 FROM accesibilidad_visitante av
+                   WHERE av.tipo_documento = v.tipo_documento
+                     AND av.num_documento  = v.num_documento
+                     AND av.tipo = 'física'
+               ) AS tiene_acc_fisica
+        FROM vis_periodo vp
+        JOIN visitante v ON v.tipo_documento = vp.tipo_documento AND v.num_documento = vp.num_documento
+    ),
+    paises_hito AS (
+        SELECT nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito,
+               JSONB_OBJECT_AGG(pais_origen, cnt) AS dist
+        FROM (
+            SELECT nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito, pais_origen, COUNT(*) AS cnt
+            FROM vis_unicos_h
+            GROUP BY nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito, pais_origen
+        ) t
+        GROUP BY nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito
+    )
+    SELECT
+        'Hito'::VARCHAR,
+        h.nombre_estado,
+        h.nombre_municipio,
+        h.nombre_hito,
+        (SELECT COUNT(*) FROM vis_periodo vp
+         WHERE vp.nombre_estado = h.nombre_estado AND vp.nombre_municipio = h.nombre_municipio
+           AND vp.nombre_parroquia = h.nombre_parroquia AND vp.nombre_hito = h.nombre_hito),
+        (SELECT COUNT(*) FROM credencial c
+         WHERE c.estado_hito = h.nombre_estado AND c.municipio_hito = h.nombre_municipio
+           AND c.parroquia_hito = h.nombre_parroquia AND c.nombre_hito = h.nombre_hito
+           AND (p_fecha_inicio IS NULL OR CAST(c.fecha_hora_programada AS DATE) >= p_fecha_inicio)
+           AND (p_fecha_fin    IS NULL OR CAST(c.fecha_hora_programada AS DATE) <= p_fecha_fin)),
+        (SELECT ROUND(AVG(ev.calificacion)::NUMERIC, 2) FROM evaluacion ev
+         JOIN vis_periodo vp ON vp.tipo_documento = ev.tipo_doc_vis AND vp.num_documento = ev.num_doc_vis AND vp.fecha_hora = ev.fecha_hora_vis
+         WHERE vp.nombre_estado = h.nombre_estado AND vp.nombre_municipio = h.nombre_municipio
+           AND vp.nombre_parroquia = h.nombre_parroquia AND vp.nombre_hito = h.nombre_hito),
+        (SELECT ROUND(AVG(ev.indice_seguridad)::NUMERIC, 2) FROM evaluacion ev
+         JOIN vis_periodo vp ON vp.tipo_documento = ev.tipo_doc_vis AND vp.num_documento = ev.num_doc_vis AND vp.fecha_hora = ev.fecha_hora_vis
+         WHERE vp.nombre_estado = h.nombre_estado AND vp.nombre_municipio = h.nombre_municipio
+           AND vp.nombre_parroquia = h.nombre_parroquia AND vp.nombre_hito = h.nombre_hito),
+        (SELECT COALESCE(ROUND(100.0 * COUNT(*) FILTER (WHERE tiene_acc_fisica) / NULLIF(COUNT(*), 0), 2), 0)
+         FROM vis_unicos_h vu
+         WHERE vu.nombre_estado = h.nombre_estado AND vu.nombre_municipio = h.nombre_municipio
+           AND vu.nombre_parroquia = h.nombre_parroquia AND vu.nombre_hito = h.nombre_hito),
+        COALESCE(ph.dist, '{}'::JSONB)
+    FROM hito h
+    LEFT JOIN paises_hito ph
+      ON ph.nombre_estado = h.nombre_estado AND ph.nombre_municipio = h.nombre_municipio
+     AND ph.nombre_parroquia = h.nombre_parroquia AND ph.nombre_hito = h.nombre_hito
+    WHERE (p_nombre_estado    IS NULL OR h.nombre_estado    = p_nombre_estado)
+      AND (p_nombre_municipio IS NULL OR h.nombre_municipio = p_nombre_municipio);
+END;
+$$ LANGUAGE plpgsql STABLE;
