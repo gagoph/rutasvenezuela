@@ -28,7 +28,12 @@ ALTER TABLE detalle_reserva_servicio ADD CONSTRAINT fk_detalle_reserva_servicio_
     FOREIGN KEY (rif_comercio)
     REFERENCES comercio (rif)
     ON UPDATE CASCADE;
-    
+
+    -- FK hacia tabla de Andrés (Bloque 3: ruta)
+ALTER TABLE experiencia ADD CONSTRAINT fk_experiencia_ruta
+    FOREIGN KEY (estado_ruta, municipio_ruta, nombre_ruta)
+    REFERENCES ruta (nombre_estado, nombre_municipio, nombre_ruta)
+    ON UPDATE CASCADE;
 -- =============================================
 -- Autor: Andrés Castellanos (C.I. 30.990.283)
 -- Bloque 3: Rutas, Topología Vial y Transporte
