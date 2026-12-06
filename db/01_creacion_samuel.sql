@@ -4,8 +4,9 @@
 -- Contenido: creación de tablas, llaves primarias, únicas, CHECK y FK dentro del bloque
 -- =============================================
 SET search_path TO rutas;
+
 -- ---------------------------------------------
--- Relación 1: ESTADO
+-- Relación 16: ESTADO
 -- ---------------------------------------------
 CREATE TABLE estado (
     nombre_estado  VARCHAR(100) NOT NULL,
@@ -13,7 +14,7 @@ CREATE TABLE estado (
 );
 
 -- ---------------------------------------------
--- Relación 2: MUNICIPIO
+-- Relación 17: MUNICIPIO
 -- ---------------------------------------------
 CREATE TABLE municipio (
     nombre_estado     VARCHAR(100) NOT NULL,
@@ -25,7 +26,7 @@ CREATE TABLE municipio (
 );
 
 -- ---------------------------------------------
--- Relación 3: PARROQUIA
+-- Relación 18: PARROQUIA
 -- ---------------------------------------------
 CREATE TABLE parroquia (
     nombre_estado     VARCHAR(100) NOT NULL,
@@ -38,7 +39,7 @@ CREATE TABLE parroquia (
 );
 
 -- ---------------------------------------------
--- Relación 4: CATEGORIA
+-- Relación 19: CATEGORIA
 -- ---------------------------------------------
 CREATE TABLE categoria (
     nombre_categoria  VARCHAR(60)  NOT NULL,
@@ -47,7 +48,7 @@ CREATE TABLE categoria (
 );
 
 -- ---------------------------------------------
--- Relación 5: HITO
+-- Relación 20: HITO
 -- ---------------------------------------------
 CREATE TABLE hito (
     nombre_estado         VARCHAR(100)  NOT NULL,
@@ -64,20 +65,19 @@ CREATE TABLE hito (
     CONSTRAINT fk_hito_parroquia FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia)
         REFERENCES parroquia (nombre_estado, nombre_municipio, nombre_parroquia)
         ON UPDATE CASCADE,
-    -- Restricción 33: estado operativo permitido
+    -- Restricción 33
     CONSTRAINT ck_hito_estado_operativo
         CHECK (estado_operativo IN ('disponible', 'en restauración', 'clausurado temporalmente', 'cerrado permanentemente')),
-    -- Restricción 37: coordenadas geográficas válidas
+    -- Restricción 37
     CONSTRAINT ck_hito_latitud  CHECK (latitud BETWEEN -90 AND 90),
     CONSTRAINT ck_hito_longitud CHECK (longitud BETWEEN -180 AND 180),
-    -- Restricción 38: altura en estructura no negativa cuando aplica
+    -- Restricción 38
     CONSTRAINT ck_hito_altura_en_estructura
         CHECK (altura_en_estructura IS NULL OR altura_en_estructura >= 0)
 );
 
 -- ---------------------------------------------
--- Relación 6: HORARIO_HITO
--- (Regla XOR con libre_acceso y no solapamiento van por trigger en 05_logica_samuel.sql)
+-- Relación 21: HORARIO_HITO
 -- ---------------------------------------------
 CREATE TABLE horario_hito (
     nombre_estado     VARCHAR(100) NOT NULL,
@@ -93,16 +93,15 @@ CREATE TABLE horario_hito (
         FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
         REFERENCES hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
         ON UPDATE CASCADE ON DELETE CASCADE,
-    -- Restricción 34: día de la semana válido
+    -- Restricción 34
     CONSTRAINT ck_horario_hito_dia_semana
         CHECK (dia_semana IN ('lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo')),
-    -- Restricción 35: apertura anterior al cierre
+    -- Restricción 35
     CONSTRAINT ck_horario_hito_horas CHECK (hora_apertura < hora_cierre)
 );
 
 -- ---------------------------------------------
--- Relación 7: CLASIFICA
--- Interrelación M:N entre HITO y CATEGORIA
+-- Relación 22: CLASIFICA
 -- ---------------------------------------------
 CREATE TABLE clasifica (
     nombre_estado     VARCHAR(100) NOT NULL,
@@ -123,7 +122,7 @@ CREATE TABLE clasifica (
 );
 
 -- ---------------------------------------------
--- Relación 8: EVENTO
+-- Relación 23: EVENTO
 -- ---------------------------------------------
 CREATE TABLE evento (
     nombre_estado      VARCHAR(100) NOT NULL,
@@ -140,12 +139,12 @@ CREATE TABLE evento (
         FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
         REFERENCES hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
         ON UPDATE CASCADE ON DELETE CASCADE,
-    -- Restricción 36: inicio anterior al fin
+    -- Restricción 36
     CONSTRAINT ck_evento_fechas CHECK (fecha_hora_inicio < fecha_hora_fin)
 );
 
 -- ---------------------------------------------
--- Relación 9: PUNTO_ANCLAJE
+-- Relación 24: PUNTO_ANCLAJE
 -- ---------------------------------------------
 CREATE TABLE punto_anclaje (
     nombre_estado     VARCHAR(100) NOT NULL,
@@ -168,22 +167,19 @@ CREATE TABLE punto_anclaje (
         FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
         REFERENCES hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
         ON UPDATE CASCADE ON DELETE CASCADE,
-    -- Restricción 39: correlativo positivo y coordenadas válidas
     CONSTRAINT ck_punto_anclaje_num       CHECK (num_anclaje >= 1),
     CONSTRAINT ck_punto_anclaje_latitud   CHECK (latitud BETWEEN -90 AND 90),
     CONSTRAINT ck_punto_anclaje_longitud  CHECK (longitud BETWEEN -180 AND 180),
-    -- Restricción 40: orientación 3D en rangos válidos
     CONSTRAINT ck_punto_anclaje_orientacion
         CHECK (azimut >= 0 AND azimut < 360
            AND inclinacion BETWEEN -90 AND 90
            AND rotacion > -180 AND rotacion <= 180),
-    -- Restricción 41: radio de activación y escala positivos
     CONSTRAINT ck_punto_anclaje_radio_escala
         CHECK (radio_activacion > 0 AND escala > 0)
 );
 
 -- ---------------------------------------------
--- Relación 10: HIPERVINCULO_ANCLAJE
+-- Relación 25: HIPERVINCULO_ANCLAJE
 -- ---------------------------------------------
 CREATE TABLE hipervinculo_anclaje (
     nombre_estado     VARCHAR(100) NOT NULL,
@@ -198,69 +194,61 @@ CREATE TABLE hipervinculo_anclaje (
         FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito, num_anclaje)
         REFERENCES punto_anclaje (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito, num_anclaje)
         ON UPDATE CASCADE ON DELETE CASCADE,
-    -- Restricción 46: formato URL válido
+    -- Restricción 46
     CONSTRAINT ck_hipervinculo_anclaje_url
         CHECK (hipervinculo ~ '^https?://.+')
 );
 
 -- ---------------------------------------------
--- Relación 11: EXPERIENCIA
--- FK hacia RUTA (Andrés) y GUIA (Héctor) van en 04_fk_entre_bloques.sql
+-- Relación 26: EXPERIENCIA
+-- FK hacia COMERCIO (rif_promotor), GUIA y RUTA van en 04_fk_entre_bloques.sql
 -- ---------------------------------------------
 CREATE TABLE experiencia (
-    cod_experiencia     INTEGER GENERATED BY DEFAULT AS IDENTITY,
-    nombre              VARCHAR(120)  NOT NULL,
-    descripcion         TEXT          NOT NULL,
-    precio              NUMERIC(10,2) NOT NULL,
-    descuento           NUMERIC(5,2)  NOT NULL DEFAULT 0,
-    cupo_maximo         INTEGER       NOT NULL,
-    fecha_activacion    DATE          NOT NULL,
-    fecha_vencimiento   DATE          NOT NULL,
-    estado              VARCHAR(15)   NOT NULL,
-    -- ruta asociada (opcional o según modelo; FK en 04_fk_entre_bloques.sql)
-    estado_ruta         VARCHAR(100),
-    municipio_ruta      VARCHAR(100),
-    nombre_ruta         VARCHAR(120),
-    -- guía asignado (opcional; FK en 04_fk_entre_bloques.sql)
-    num_rtn_guia        VARCHAR(20),
-    cod_licencia_guia   VARCHAR(20),
-    CONSTRAINT pk_experiencia PRIMARY KEY (cod_experiencia),
-    -- Restricción 47: vigencia válida
+    titulo                VARCHAR(120)  NOT NULL,
+    fecha_activacion      DATE          NOT NULL,
+    descripcion           TEXT          NOT NULL,
+    precio_total          NUMERIC(10,2) NOT NULL,
+    porcentaje_descuento  NUMERIC(5,2)  NOT NULL DEFAULT 0,
+    cupo_minimo           INTEGER       NOT NULL,
+    cupo_maximo           INTEGER       NOT NULL,
+    fecha_vencimiento     DATE          NOT NULL,
+    codigo_promocional    VARCHAR(40),
+    -- promueve (1,1) -> COMERCIO
+    rif_promotor          VARCHAR(15)   NOT NULL,
+    -- dirige (1,1) -> GUIA
+    num_rtn_guia          VARCHAR(20)   NOT NULL,
+    cod_licencia_guia     VARCHAR(20)   NOT NULL,
+    -- transcurre_en (1,1) -> RUTA
+    estado_ruta           VARCHAR(100)  NOT NULL,
+    municipio_ruta        VARCHAR(100)  NOT NULL,
+    nombre_ruta           VARCHAR(120)  NOT NULL,
+    CONSTRAINT pk_experiencia PRIMARY KEY (titulo, fecha_activacion),
+    -- Restricción 48: clave alterna (admite NULL)
+    CONSTRAINT uq_experiencia_codigo_promocional UNIQUE (codigo_promocional),
+    -- Restricción 49: vigencia válida
     CONSTRAINT ck_experiencia_fechas CHECK (fecha_activacion < fecha_vencimiento),
-    -- Restricción 48: precio, descuento y cupo en rangos válidos
-    CONSTRAINT ck_experiencia_precio    CHECK (precio >= 0),
-    CONSTRAINT ck_experiencia_descuento CHECK (descuento >= 0 AND descuento <= 100),
-    CONSTRAINT ck_experiencia_cupo      CHECK (cupo_maximo > 0),
-    -- Restricción 49: estado permitido
-    CONSTRAINT ck_experiencia_estado
-        CHECK (estado IN ('activa', 'inactiva', 'vencida', 'agotada')),
-    -- Restricción 50: referencia a ruta completa o toda NULL
-    CONSTRAINT ck_experiencia_ruta_completa CHECK (
-        (estado_ruta IS NULL AND municipio_ruta IS NULL AND nombre_ruta IS NULL)
-        OR
-        (estado_ruta IS NOT NULL AND municipio_ruta IS NOT NULL AND nombre_ruta IS NOT NULL)
-    ),
-    -- Restricción 51: referencia a guía completa o toda NULL
-    CONSTRAINT ck_experiencia_guia_completa CHECK (
-        (num_rtn_guia IS NULL) = (cod_licencia_guia IS NULL)
-    )
+    -- Restricción 42/43: precio y descuento
+    CONSTRAINT ck_experiencia_precio    CHECK (precio_total >= 0),
+    CONSTRAINT ck_experiencia_descuento CHECK (porcentaje_descuento >= 0 AND porcentaje_descuento <= 100),
+    -- Restricción 47: 1 <= cupo_minimo <= cupo_maximo
+    CONSTRAINT ck_experiencia_cupos     CHECK (cupo_minimo >= 1 AND cupo_minimo <= cupo_maximo)
 );
 
 -- ---------------------------------------------
--- Relación 12: INCLUYE_HITO
--- Interrelación M:N entre EXPERIENCIA y HITO
+-- Relación 27: INCLUYE_HITO
 -- ---------------------------------------------
 CREATE TABLE incluye_hito (
-    cod_experiencia   INTEGER      NOT NULL,
+    titulo            VARCHAR(120) NOT NULL,
+    fecha_activacion  DATE         NOT NULL,
     nombre_estado     VARCHAR(100) NOT NULL,
     nombre_municipio  VARCHAR(100) NOT NULL,
     nombre_parroquia  VARCHAR(100) NOT NULL,
     nombre_hito       VARCHAR(100) NOT NULL,
     CONSTRAINT pk_incluye_hito
-        PRIMARY KEY (cod_experiencia, nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito),
+        PRIMARY KEY (titulo, fecha_activacion, nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito),
     CONSTRAINT fk_incluye_hito_experiencia
-        FOREIGN KEY (cod_experiencia)
-        REFERENCES experiencia (cod_experiencia)
+        FOREIGN KEY (titulo, fecha_activacion)
+        REFERENCES experiencia (titulo, fecha_activacion)
         ON UPDATE CASCADE ON DELETE CASCADE,
     CONSTRAINT fk_incluye_hito_hito
         FOREIGN KEY (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
@@ -269,115 +257,122 @@ CREATE TABLE incluye_hito (
 );
 
 -- ---------------------------------------------
--- Relación 13: INCLUYE_SERVICIO
--- Interrelación entre EXPERIENCIA y COMERCIO
--- FK hacia COMERCIO (Héctor) va en 04_fk_entre_bloques.sql
+-- Relación 28: INCLUYE_SERVICIO
+-- FK hacia COMERCIO va en 04_fk_entre_bloques.sql
 -- ---------------------------------------------
 CREATE TABLE incluye_servicio (
-    cod_experiencia  INTEGER     NOT NULL,
-    rif_comercio     VARCHAR(15) NOT NULL,
-    CONSTRAINT pk_incluye_servicio PRIMARY KEY (cod_experiencia, rif_comercio),
+    titulo            VARCHAR(120) NOT NULL,
+    fecha_activacion  DATE         NOT NULL,
+    rif_comercio      VARCHAR(15)  NOT NULL,
+    CONSTRAINT pk_incluye_servicio PRIMARY KEY (titulo, fecha_activacion, rif_comercio),
     CONSTRAINT fk_incluye_servicio_experiencia
-        FOREIGN KEY (cod_experiencia)
-        REFERENCES experiencia (cod_experiencia)
+        FOREIGN KEY (titulo, fecha_activacion)
+        REFERENCES experiencia (titulo, fecha_activacion)
         ON UPDATE CASCADE ON DELETE CASCADE
 );
 
 -- ---------------------------------------------
--- Relación 14: DETALLE_INCLUYE_SERVICIO
--- Detalle de beneficios/servicios ofrecidos por un comercio en una experiencia
+-- Relación 29: DETALLE_INCLUYE_SERVICIO
 -- ---------------------------------------------
 CREATE TABLE detalle_incluye_servicio (
-    cod_experiencia     INTEGER      NOT NULL,
-    rif_comercio        VARCHAR(15)  NOT NULL,
-    num_detalle         INTEGER      NOT NULL,
-    descripcion         VARCHAR(255) NOT NULL,
-    cantidad_incluida   INTEGER      NOT NULL DEFAULT 1,
+    titulo            VARCHAR(120) NOT NULL,
+    fecha_activacion  DATE         NOT NULL,
+    rif_comercio      VARCHAR(15)  NOT NULL,
+    detalle           VARCHAR(255) NOT NULL,
     CONSTRAINT pk_detalle_incluye_servicio
-        PRIMARY KEY (cod_experiencia, rif_comercio, num_detalle),
+        PRIMARY KEY (titulo, fecha_activacion, rif_comercio, detalle),
     CONSTRAINT fk_detalle_incluye_servicio_incluye_servicio
-        FOREIGN KEY (cod_experiencia, rif_comercio)
-        REFERENCES incluye_servicio (cod_experiencia, rif_comercio)
-        ON UPDATE CASCADE ON DELETE CASCADE,
-    -- Restricción 52: correlativo y cantidad positivos
-    CONSTRAINT ck_detalle_incluye_servicio_num      CHECK (num_detalle >= 1),
-    CONSTRAINT ck_detalle_incluye_servicio_cantidad CHECK (cantidad_incluida >= 1)
+        FOREIGN KEY (titulo, fecha_activacion, rif_comercio)
+        REFERENCES incluye_servicio (titulo, fecha_activacion, rif_comercio)
+        ON UPDATE CASCADE ON DELETE CASCADE
 );
 
 -- ---------------------------------------------
--- Relación 15: CREDENCIAL
--- FK hacia VISITANTE (Héctor) va en 04_fk_entre_bloques.sql
+-- Relación 30: CREDENCIAL
+-- FK hacia VISITANTE, COMERCIO (servicio y validador) y GUIA (validador) van en 04_fk_entre_bloques.sql
 -- ---------------------------------------------
 CREATE TABLE credencial (
-    cod_credencial    VARCHAR(40)  NOT NULL,
-    fecha_emision     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    fecha_vencimiento TIMESTAMP    NOT NULL,
-    fecha_canje       TIMESTAMP,
-    estado            VARCHAR(15)  NOT NULL,
-    cantidad_personas INTEGER      NOT NULL DEFAULT 1,
-    -- titular (VISITANTE; FK en 04_fk_entre_bloques.sql)
-    tipo_documento    VARCHAR(10)  NOT NULL,
-    num_documento     VARCHAR(20)  NOT NULL,
-    -- experiencia asociada (opcional si es pase individual a un hito)
-    cod_experiencia   INTEGER,
-    -- hito asociado (opcional si es pase de experiencia)
-    estado_hito       VARCHAR(100),
-    municipio_hito    VARCHAR(100),
-    parroquia_hito    VARCHAR(100),
-    nombre_hito       VARCHAR(100),
-    CONSTRAINT pk_credencial PRIMARY KEY (cod_credencial),
-    CONSTRAINT fk_credencial_experiencia
-        FOREIGN KEY (cod_experiencia)
-        REFERENCES experiencia (cod_experiencia)
-        ON UPDATE CASCADE,
+    cod_verificacion        VARCHAR(40)   NOT NULL,
+    fecha_hora_programada   TIMESTAMP     NOT NULL,
+    fecha_hora_canje        TIMESTAMP,
+    cantidad_beneficiarios  INTEGER       NOT NULL DEFAULT 1,
+    monto_abonado           NUMERIC(10,2) NOT NULL DEFAULT 0,
+    estado                  VARCHAR(15)   NOT NULL,
+    -- adquiere (1,1) -> VISITANTE
+    tipo_doc_adq            VARCHAR(10)   NOT NULL,
+    num_doc_adq             VARCHAR(20)   NOT NULL,
+    -- reserva_hito (0,1) -> HITO
+    estado_hito             VARCHAR(100),
+    municipio_hito          VARCHAR(100),
+    parroquia_hito          VARCHAR(100),
+    nombre_hito             VARCHAR(100),
+    -- reserva_servicio (0,1) -> COMERCIO
+    rif_servicio            VARCHAR(15),
+    -- reserva_experiencia (0,1) -> EXPERIENCIA
+    titulo_exp              VARCHAR(120),
+    fecha_act_exp           DATE,
+    -- valida_comercio (0,1) -> COMERCIO
+    rif_validador           VARCHAR(15),
+    -- valida_guia (0,1) -> GUIA
+    rtn_validador           VARCHAR(20),
+    licencia_validador      VARCHAR(20),
+    CONSTRAINT pk_credencial PRIMARY KEY (cod_verificacion),
     CONSTRAINT fk_credencial_hito
         FOREIGN KEY (estado_hito, municipio_hito, parroquia_hito, nombre_hito)
         REFERENCES hito (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
         ON UPDATE CASCADE,
-    -- Restricción 55: estado de credencial permitido
+    CONSTRAINT fk_credencial_experiencia
+        FOREIGN KEY (titulo_exp, fecha_act_exp)
+        REFERENCES experiencia (titulo, fecha_activacion)
+        ON UPDATE CASCADE,
+    -- Restricción 39: estado de la credencial
     CONSTRAINT ck_credencial_estado
-        CHECK (estado IN ('emitida', 'canjeada', 'vencida', 'cancelada')),
-    -- Restricción 56: coherencia temporal de emisión, vencimiento y canje
-    CONSTRAINT ck_credencial_fechas
-        CHECK (fecha_emision < fecha_vencimiento),
-    CONSTRAINT ck_credencial_fecha_canje
-        CHECK (fecha_canje IS NULL OR (fecha_canje >= fecha_emision AND fecha_canje <= fecha_vencimiento)),
-    -- Restricción 57: canjeada si y solo si tiene fecha_canje
-    CONSTRAINT ck_credencial_canje_estado
-        CHECK ((estado = 'canjeada') = (fecha_canje IS NOT NULL)),
-    -- Restricción 58: cantidad de personas positiva
-    CONSTRAINT ck_credencial_personas CHECK (cantidad_personas >= 1),
-    -- Restricción 59: referencia a hito completa o toda NULL, y asociada a experiencia o hito
+        CHECK (estado IN ('emitido', 'canjeado', 'cancelado', 'vencido')),
+    -- Restricción 41: monto abonado no negativo
+    CONSTRAINT ck_credencial_monto_abonado CHECK (monto_abonado >= 0),
+    -- Cantidad de beneficiarios positiva
+    CONSTRAINT ck_credencial_beneficiarios CHECK (cantidad_beneficiarios >= 1),
+    -- Restricción 52: reserva exactamente un hito, un servicio o una experiencia
     CONSTRAINT ck_credencial_objetivo CHECK (
-        (cod_experiencia IS NOT NULL
-         AND estado_hito IS NULL AND municipio_hito IS NULL AND parroquia_hito IS NULL AND nombre_hito IS NULL)
+        (estado_hito IS NOT NULL AND municipio_hito IS NOT NULL
+         AND parroquia_hito IS NOT NULL AND nombre_hito IS NOT NULL
+         AND rif_servicio IS NULL AND titulo_exp IS NULL AND fecha_act_exp IS NULL)
         OR
-        (cod_experiencia IS NULL
-         AND estado_hito IS NOT NULL AND municipio_hito IS NOT NULL AND parroquia_hito IS NOT NULL AND nombre_hito IS NOT NULL)
+        (estado_hito IS NULL AND municipio_hito IS NULL
+         AND parroquia_hito IS NULL AND nombre_hito IS NULL
+         AND rif_servicio IS NOT NULL AND titulo_exp IS NULL AND fecha_act_exp IS NULL)
+        OR
+        (estado_hito IS NULL AND municipio_hito IS NULL
+         AND parroquia_hito IS NULL AND nombre_hito IS NULL
+         AND rif_servicio IS NULL AND titulo_exp IS NOT NULL AND fecha_act_exp IS NOT NULL)
+    ),
+    -- Restricción 53: canjeada si y solo si tiene fecha_hora_canje y la valida exactamente un comercio o un guía
+    CONSTRAINT ck_credencial_canje_y_validador CHECK (
+        (estado = 'canjeado' AND fecha_hora_canje IS NOT NULL AND (
+            (rif_validador IS NOT NULL AND rtn_validador IS NULL AND licencia_validador IS NULL)
+            OR
+            (rif_validador IS NULL AND rtn_validador IS NOT NULL AND licencia_validador IS NOT NULL)
+        ))
+        OR
+        (estado <> 'canjeado' AND fecha_hora_canje IS NULL
+         AND rif_validador IS NULL AND rtn_validador IS NULL AND licencia_validador IS NULL)
+    ),
+    -- Restricción 55: se canjea en la fecha programada
+    CONSTRAINT ck_credencial_fecha_canje CHECK (
+        fecha_hora_canje IS NULL
+        OR CAST(fecha_hora_canje AS DATE) = CAST(fecha_hora_programada AS DATE)
     )
 );
 
 -- ---------------------------------------------
--- Relación 16: DETALLE_RESERVA_SERVICIO
--- Reserva específica de servicios comerciales vinculados a una credencial
--- FK hacia COMERCIO (Héctor) va en 04_fk_entre_bloques.sql
+-- Relación 31: DETALLE_RESERVA_SERVICIO
 -- ---------------------------------------------
 CREATE TABLE detalle_reserva_servicio (
-    cod_credencial   VARCHAR(40) NOT NULL,
-    rif_comercio     VARCHAR(15) NOT NULL,
-    num_reserva      INTEGER     NOT NULL,
-    fecha_reserva    TIMESTAMP   NOT NULL,
-    estado_reserva   VARCHAR(15) NOT NULL,
-    CONSTRAINT pk_detalle_reserva_servicio
-        PRIMARY KEY (cod_credencial, rif_comercio, num_reserva),
+    cod_verificacion  VARCHAR(40)  NOT NULL,
+    detalle           VARCHAR(255) NOT NULL,
+    CONSTRAINT pk_detalle_reserva_servicio PRIMARY KEY (cod_verificacion, detalle),
     CONSTRAINT fk_detalle_reserva_servicio_credencial
-        FOREIGN KEY (cod_credencial)
-        REFERENCES credencial (cod_credencial)
-        ON UPDATE CASCADE ON DELETE CASCADE,
-    -- Restricción 60: correlativo positivo y estado de reserva válido
-    CONSTRAINT ck_detalle_reserva_num    CHECK (num_reserva >= 1),
-    CONSTRAINT ck_detalle_reserva_estado
-        CHECK (estado_reserva IN ('pendiente', 'confirmada', 'canjeada', 'cancelada'))
+        FOREIGN KEY (cod_verificacion)
+        REFERENCES credencial (cod_verificacion)
+        ON UPDATE CASCADE ON DELETE CASCADE
 );
--- Las FK que apuntan a tablas de OTRO bloque NO van aquí: van en 04_fk_entre_bloques.sql.
--- Junto a cada constraint, el número de restricción del modelo lógico: -- Restricción N

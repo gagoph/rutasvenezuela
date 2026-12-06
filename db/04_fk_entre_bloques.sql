@@ -7,8 +7,18 @@ SET search_path TO rutas;
 -- Bloque 2: Territorio, Hitos, Realidad Aumentada, Experiencias y Credenciales
 -- Contenido: FK de mis tablas hacia otros bloques
 -- =============================================
+-- =============================================
+-- Autor: Samuel Sangroni (C.I. 30.849.206)
+-- Bloque 2: Territorio, Hitos, Realidad Aumentada, Experiencias y Credenciales
+-- Contenido: FK de mis tablas hacia otros bloques
+-- =============================================
 
--- FK hacia tablas de Héctor (Bloque 1: guia, comercio, visitante)
+-- FK hacia tablas de Héctor (Bloque 1: comercio, guia, visitante)
+ALTER TABLE experiencia ADD CONSTRAINT fk_experiencia_promotor
+    FOREIGN KEY (rif_promotor)
+    REFERENCES comercio (rif)
+    ON UPDATE CASCADE;
+
 ALTER TABLE experiencia ADD CONSTRAINT fk_experiencia_guia
     FOREIGN KEY (num_rtn_guia, cod_licencia_guia)
     REFERENCES guia (num_rtn, cod_licencia)
@@ -20,16 +30,26 @@ ALTER TABLE incluye_servicio ADD CONSTRAINT fk_incluye_servicio_comercio
     ON UPDATE CASCADE;
 
 ALTER TABLE credencial ADD CONSTRAINT fk_credencial_visitante
-    FOREIGN KEY (tipo_documento, num_documento)
+    FOREIGN KEY (tipo_doc_adq, num_doc_adq)
     REFERENCES visitante (tipo_documento, num_documento)
     ON UPDATE CASCADE;
 
-ALTER TABLE detalle_reserva_servicio ADD CONSTRAINT fk_detalle_reserva_servicio_comercio
-    FOREIGN KEY (rif_comercio)
+ALTER TABLE credencial ADD CONSTRAINT fk_credencial_servicio_comercio
+    FOREIGN KEY (rif_servicio)
     REFERENCES comercio (rif)
     ON UPDATE CASCADE;
 
-    -- FK hacia tabla de Andrés (Bloque 3: ruta)
+ALTER TABLE credencial ADD CONSTRAINT fk_credencial_validador_comercio
+    FOREIGN KEY (rif_validador)
+    REFERENCES comercio (rif)
+    ON UPDATE CASCADE;
+
+ALTER TABLE credencial ADD CONSTRAINT fk_credencial_validador_guia
+    FOREIGN KEY (rtn_validador, licencia_validador)
+    REFERENCES guia (num_rtn, cod_licencia)
+    ON UPDATE CASCADE;
+
+-- FK hacia tabla de Andrés (Bloque 3: ruta)
 ALTER TABLE experiencia ADD CONSTRAINT fk_experiencia_ruta
     FOREIGN KEY (estado_ruta, municipio_ruta, nombre_ruta)
     REFERENCES ruta (nombre_estado, nombre_municipio, nombre_ruta)
