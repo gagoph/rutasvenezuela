@@ -34,6 +34,15 @@ export const NOMBRE_ROL = {
   administrador: 'Administrador',
 };
 
+/** Pantalla a la que entra cada actor después de iniciar sesión. */
+export const DESTINO = {
+  visitante: '/consultas/rutas-por-region', // V-01 Explorar rutas
+  guia: '/experiencias',                    // GC-01 Experiencias promocionales
+  comercio: '/experiencias',                // GC-01 Experiencias promocionales
+  institucion: '/incidencias',              // I-08 Bandeja de incidencias
+  administrador: '/visitantes',             // A-01 Gestión de actores
+};
+
 function secreto() {
   const s = process.env.SESSION_SECRET;
   if (!s || s.length < 16) {
