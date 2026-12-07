@@ -3,6 +3,7 @@
 // P-01 Inicio de sesión (REQ-CRUD-16). Los campos de identificación cambian según el tipo
 // de usuario; la contraseña se comprueba en la base (POST /api/sesion → fn_login).
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LogIn, Route } from 'lucide-react';
 import { Campo } from '@/components/ui/formulario/Campo';
@@ -141,6 +142,12 @@ export default function FormularioLogin({ aviso = null }) {
             </Boton>
           </form>
         </section>
+
+        {/* P-02: el visitante puede crear su propia cuenta */}
+        <p className="mt-5 text-center text-cuerpo text-texto-suave">
+          ¿No tienes cuenta?{' '}
+          <Link href="/registro" className="font-medium text-primario hover:underline">Registrarme como visitante</Link>
+        </p>
       </div>
     </main>
   );

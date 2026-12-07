@@ -20,7 +20,12 @@ const VACIO = {
 
 // perfil = true: lo usa "Mi perfil" (modulos/perfil) para que el actor edite sus propios datos.
 // Ahí no se muestra la contraseña (tiene su propia sección, que pide la actual) y Cancelar es opcional.
-export default function FormVisitante({ inicial, urlRegistro, onGuardado, onCancelar, perfil = false }) {
+// urlAlta, textoGuardar y ayudaContrasena: los cambia el registro de visitante (P-02), que crea la
+// cuenta en /api/registro sin sesión; en A-01 se usan los valores por defecto.
+export default function FormVisitante({
+  inicial, urlRegistro, onGuardado, onCancelar, perfil = false,
+  urlAlta = '/api/visitantes', textoGuardar, ayudaContrasena,
+}) {
   const editando = Boolean(inicial);
   const [f, setF] = useState(inicial ? { ...VACIO, ...inicial } : VACIO);
   const [error, setError] = useState(null);
@@ -41,7 +46,7 @@ export default function FormVisitante({ inicial, urlRegistro, onGuardado, onCanc
     setError(null);
     setEnviando(true);
     const { confirmacion: _c, ...cuerpo } = f;
-    const r = await llamar(editando ? urlRegistro : '/api/visitantes', editando ? 'PUT' : 'POST', cuerpo);
+    const r = await llamar(editando ? urlRegistro : urlAlta, editando ? 'PUT' : 'POST', cuerpo);
     setEnviando(false);
     if (!r.ok) return setError(r.error);
     onGuardado(editando ? 'Visitante actualizado' : 'Visitante creado', r.datos);
@@ -73,7 +78,8 @@ export default function FormVisitante({ inicial, urlRegistro, onGuardado, onCanc
           </select>
         </Campo>
         <div />
-        {!perfil && <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion} onCambiar={poner} />}
+        {!perfil && <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion}
+          onCambiar={poner} ayuda={ayudaContrasena} />}
       </div>
 
       <fieldset className="space-y-2">
@@ -96,7 +102,7 @@ export default function FormVisitante({ inicial, urlRegistro, onGuardado, onCanc
       <div className="flex justify-end gap-2">
         {onCancelar && <button type="button" onClick={onCancelar} className={estiloBotonSecundario}>Cancelar</button>}
         <button type="submit" disabled={enviando} className={estiloBoton}>
-          {enviando ? 'Guardando…' : perfil ? 'Guardar cambios' : 'Guardar'}
+          {enviando ? 'Guardando…' : textoGuardar ?? (perfil ? 'Guardar cambios' : 'Guardar')}
         </button>
       </div>
     </form>

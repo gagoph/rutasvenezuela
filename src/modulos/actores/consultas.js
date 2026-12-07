@@ -96,6 +96,12 @@ function datosVisitante(d) {
 
 async function guardarAccesibilidad(c, tipo, numero, lista) {
   await c.query('DELETE FROM accesibilidad_visitante WHERE tipo_documento = $1 AND num_documento = $2', [tipo, numero]);
+  await insertarAccesibilidad(c, tipo, numero, lista);
+}
+
+// Solo inserta: un visitante nuevo no tiene filas que borrar, y en el registro (P-02)
+// rol_anonimo solo tiene INSERT sobre accesibilidad_visitante (08 sección 5).
+async function insertarAccesibilidad(c, tipo, numero, lista) {
   for (const a of lista) {
     await c.query(
       `INSERT INTO accesibilidad_visitante (tipo_documento, num_documento, tipo, especificacion)
@@ -103,9 +109,13 @@ async function guardarAccesibilidad(c, tipo, numero, lista) {
   }
 }
 
-export function crearVisitante(d) {
+// opciones.rol: el registro de visitante (P-02) crea la cuenta como rol_anonimo,
+// porque quien se registra todavía no tiene sesión.
+export function crearVisitante(d, opciones = {}) {
   const tipo = texto(d.tipo_documento, 'Tipo de documento', { max: 10 });
-  const numero = identificador(d.num_documento, 'Número de documento', 20);
+  // Sin puntos ni espacios, igual que en el inicio de sesión: "18.456.789" es la cédula 18456789
+  const doc = typeof d.num_documento === 'string' ? d.num_documento.replace(/[.\s]/g, '') : d.num_documento;
+  const numero = identificador(doc, 'Número de documento', 20);
   const clave = contrasena(d.contrasena, { obligatoria: true });
   const v = datosVisitante(d);
   return conMensajes(() => transaccion(async (c) => {
@@ -115,9 +125,10 @@ export function crearVisitante(d) {
                               idioma, telefono_em, grupo_sang, id_usuario)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [tipo, numero, v.nombres, v.apellidos, v.correo, v.pais_origen, v.idioma, v.telefono_em, v.grupo_sang, idUsuario]);
-    await guardarAccesibilidad(c, tipo, numero, v.accesibilidad);
-    return { tipo_documento: tipo, num_documento: numero };
-  }));
+    await insertarAccesibilidad(c, tipo, numero, v.accesibilidad);
+    // id_usuario y nombre: con ellos el registro (P-02) inicia la sesión del visitante nuevo
+    return { tipo_documento: tipo, num_documento: numero, id_usuario: idUsuario, nombre: `${v.nombres} ${v.apellidos}` };
+  }, opciones));
 }
 
 export function actualizarVisitante(tipo, numero, d) {
