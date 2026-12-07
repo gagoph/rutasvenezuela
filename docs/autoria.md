@@ -8,7 +8,41 @@ Bloque 1: Actores, Incidencias, Recorridos, Visitas y Evaluaciones
 
 | Tipo | Nombre | Archivo | Requisito / restricción |
 | --- | --- | --- | --- |
-| | | | |
+| Tablas | usuario, visitante, accesibilidad_visitante, guia, especialidad_guia, idioma_guia, adscrito, comercio, horario_comercio, institucion, incidencia, prorroga_incidencia, recorrido, visita, evaluacion | db/03_creacion_hector.sql | Relaciones 1 a 15; restricciones 1 a 12, 14 (parte de la fila), 15, 17, 19 a 23, 25, 26, 30, 31 y 32 (CHECK, UNIQUE y claves alternas) |
+| Llaves foráneas entre bloques | fk_adscrito_ruta, fk_comercio_tramo, fk_incidencia_hito, fk_incidencia_tramo, fk_recorrido_ruta, fk_visita_hito | db/04_fk_entre_bloques.sql | Relaciones 7, 8, 11, 13 y 14 |
+| Trigger | trg_horario_comercio_solape | db/07_logica_hector.sql | Restricción 13 |
+| Trigger | trg_comercio_rif_unico, trg_institucion_rif_unico | db/07_logica_hector.sql | Restricción 16 |
+| Trigger | trg_prorroga_incidencia_fecha, trg_incidencia_fecha_vs_prorroga | db/07_logica_hector.sql | Restricción 18 |
+| Trigger + función | trg_incidencia_activa_vencida, fn_fecha_limite_incidencia, fn_incidencias_vencidas | db/07_logica_hector.sql | Restricción 24 |
+| Trigger | trg_evaluacion_fecha, trg_recorrido_fin_evaluado | db/07_logica_hector.sql | Restricción 27 |
+| Trigger diferido | trg_guia_completo, trg_idioma_guia_minimo, trg_especialidad_guia_minimo, trg_comercio_con_horario, trg_horario_comercio_minimo | db/07_logica_hector.sql | Restricción 28 (participación total) |
+| Trigger (y trigger diferido) | trg_visitante/guia/comercio/institucion_un_solo_actor, trg_usuario_con_actor, trg_visitante/guia/comercio/institucion_deja_usuario | db/07_logica_hector.sql | Restricción 29 (categoría disjunta y total) |
+| Trigger | trg_comercio_distancia_tramo, trg_tramo_longitud_comercios | db/07_logica_hector.sql | Restricción 14 |
+| Trigger | trg_recorrido_no_futuro, trg_visita_no_futuro | db/07_logica_hector.sql | Recorridos y visitas no pueden ser futuros (apoya la restricción 27) |
+| Trigger + función + procedimiento | trg_usuario_cifrar_contrasena, fn_login, sp_cambiar_contrasena | db/07_logica_hector.sql | REQ-CRUD-16 (contraseña cifrada con bcrypt) |
+| Función + procedimientos | fn_registrar_incidencia, sp_confirmar_incidencia, sp_descartar_incidencia, sp_registrar_prorroga, sp_cerrar_incidencia | db/07_logica_hector.sql | REQ-CRUD-13 (ciclo de vida de una incidencia; restricciones 18 y 20 a 24) |
+| Función | fn_credenciales_afectadas, fn_tramos_alternos | db/07_logica_hector.sql | REQ-FVA-02 |
+| Función | fn_ficha_hito | db/07_logica_hector.sql | REQ-CON-01 |
+| Función | fn_rutas_por_region | db/07_logica_hector.sql | REQ-CON-02 |
+| Función (reporte) | fn_reporte_desempeno_guia | db/07_logica_hector.sql | REQ-REP-04 |
+| Función (reporte) | fn_hoja_de_ruta | db/07_logica_hector.sql | REQ-REP-05 |
+| Procedimiento | sp_dar_de_baja_visitante | db/07_logica_hector.sql | REQ-CRUD-08 (dar de baja la cuenta) |
+| Seguridad | Roles rol_anonimo, rol_consulta, rol_visitante, rol_guia, rol_comercio, rol_institucion, rol_admin; usuarios app_rutas y admin_rutas; privilegios de objeto de los tres bloques | db/08_seguridad_hector.sql | Privilegios de sistema y de objeto por actor |
+| Datos de prueba | Usuarios, visitantes, guías, comercios e instituciones | db/11_datos_3_actores_hector.sql | Todas las tablas de actores |
+| Datos de prueba | Recorridos, visitas, evaluaciones, incidencias y prórrogas | db/13_datos_5_recorridos_incidencias_hector.sql | Tablas de incidencias, recorridos, visitas y evaluaciones |
+| Modificaciones | UPDATE y ALTER de ejemplo, CALL sp_cambiar_contrasena | db/14_modificacion.sql | Sección de Héctor |
+| Conexión y sesión | Conexión con SET LOCAL ROLE por actor; cookie de sesión firmada | src/lib/db.js, src/lib/sesion.js | Seguridad de la aplicación |
+| Pantalla + API | Inicio de sesión | src/app/login, src/app/api/sesion | P-01, REQ-CRUD-16 |
+| Pantalla + API | Gestión de actores: visitantes, guías, comercios e instituciones | src/app/(panel)/visitantes, guias, comercios, instituciones, src/app/api/visitantes, guias, comercios, instituciones, src/modulos/actores | A-01, REQ-CRUD-08 a 11 |
+| Pantalla + API | Registro de visitante | src/app/registro, src/app/api/registro, src/modulos/registro | P-02, REQ-CRUD-08 |
+| Pantalla + API | Mi perfil (visitante, guía con rutas adscritas, comercio e institución), cambio de contraseña y baja | src/app/(panel)/perfil, src/app/api/perfil, src/modulos/perfil | V-11, G-01, C-01, REQ-CRUD-08 a 11 |
+| Pantalla + API | Incidencias: reportar, bandeja, detalle, confirmar, prórroga y cierre | src/app/(panel)/incidencias, src/app/api/incidencias, src/modulos/incidencias | V-09, I-08, I-09, REQ-CRUD-13 |
+| Valor agregado (web) | Aviso por correo de una incidencia crítica | panel de src/app/(panel)/incidencias/[id], src/app/api/incidencias/[id]/aviso | REQ-FVA-02 |
+| Pantalla + API | Mis recorridos y visitas, evaluar experiencia, mis evaluaciones | src/app/(panel)/recorridos, evaluaciones, src/app/api/recorridos, visitas, evaluaciones, src/modulos/recorridos | V-05, V-06, V-13, REQ-CRUD-14 |
+| Consulta (web) | Ficha integral de hito | src/app/(panel)/consultas/ficha-hito, src/app/api/consultas/ficha-hito, src/modulos/consultas | V-03, REQ-CON-01 |
+| Consulta (web) | Rutas por región y categoría | src/app/(panel)/consultas/rutas-por-region, src/app/api/consultas/rutas-por-region, src/modulos/consultas | V-01, REQ-CON-02 |
+| Reporte (web) | Desempeño y contrataciones del guía | src/app/(panel)/reportes/desempeno-guias, src/app/api/reportes/desempeno-guia, src/modulos/reportes | G-02, REQ-REP-04 |
+| Reporte (web) | Hoja de ruta personalizada | src/app/(panel)/reportes/hoja-de-ruta, src/app/api/reportes/hoja-de-ruta, src/modulos/reportes | V-12, REQ-REP-05 |
 
 ## Samuel Sangroni (C.I. 30.849.206)
 

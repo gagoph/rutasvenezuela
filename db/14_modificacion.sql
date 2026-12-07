@@ -130,14 +130,14 @@ CALL sp_mover_paso('Distrito Capital', 'Libertador', 'Centro Histórico', 3, 5);
 UPDATE incidencia
 SET estado          = 'activo',
     rif_inst_conf   = 'G-20004567-1',
-    fecha_hora_conf = LOCALTIMESTAMP
+    fecha_hora_conf = (now() AT TIME ZONE 'America/Caracas')::TIMESTAMP(0)
 WHERE num_reporte = 3;
 
 -- 2. Días después, la misma institución la cierra: pasa a 'resuelto' (R22, R23 y R31).
 UPDATE incidencia
 SET estado          = 'resuelto',
     rif_inst_cier   = 'G-20004567-1',
-    fecha_hora_cier = LOCALTIMESTAMP
+    fecha_hora_cier = (now() AT TIME ZONE 'America/Caracas')::TIMESTAMP(0)
 WHERE num_reporte = 3;
 
 -- 3. Una incidencia activa empeora: la institución sube su severidad.
@@ -191,11 +191,14 @@ $$;
 -- ALTER: cambios de estructura
 -- ---------------------------------------------
 
--- 1. Si la app no manda la fecha de una evaluación, se usa la de hoy.
-ALTER TABLE evaluacion ALTER COLUMN fecha_emision SET DEFAULT CURRENT_DATE;
+-- 1. Si la app no manda la fecha de una evaluación, se usa la de hoy (en Caracas: el servidor
+--    de Supabase está en UTC y de noche CURRENT_DATE ya sería mañana).
+ALTER TABLE evaluacion ALTER COLUMN fecha_emision
+    SET DEFAULT (now() AT TIME ZONE 'America/Caracas')::DATE;
 
--- 2. Si no se indica cuándo se detectó una incidencia, se usa el momento del reporte.
-ALTER TABLE incidencia ALTER COLUMN fecha_hora_deteccion SET DEFAULT LOCALTIMESTAMP;
+-- 2. Si no se indica cuándo se detectó una incidencia, se usa el momento del reporte (hora de Caracas).
+ALTER TABLE incidencia ALTER COLUMN fecha_hora_deteccion
+    SET DEFAULT (now() AT TIME ZONE 'America/Caracas')::TIMESTAMP(0);
 
 -- 3. Nueva validación: el correo del visitante debe tener forma de correo (algo@algo.algo).
 --    Se agrega después de cargar los datos: PostgreSQL revisa las filas que ya existen.

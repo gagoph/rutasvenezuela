@@ -38,7 +38,18 @@ Plataforma web de rutas turísticas y culturales de Venezuela.
 
 ## Usuarios de prueba
 
-_Pendiente: se completa cuando estén los datos de prueba (un usuario por tipo de actor)._
+Los crea `db/ejecutar_todo.sh` (datos de `db/11_datos_3_actores_hector.sql`). En la pantalla de inicio de sesión se elige el tipo de actor:
+
+| Actor | Datos para entrar | Contraseña | Quién es |
+| --- | --- | --- | --- |
+| Visitante | Cédula `18456789` | `Rutas2026` | María Fernanda Rodríguez Salas (tiene recorridos, visitas, evaluaciones y credenciales) |
+| Guía | RTN `1123-ME`, licencia `GL-2021-0458` | `Rutas2026` | Rosa Elena Dávila Quintero (adscrita a la Ruta del Teleférico) |
+| Comercio | RIF `J-40123456-7` | `Rutas2026` | Café Casco Histórico, C.A. |
+| Institución | RIF `G-20004567-1` | `Rutas2026` | Fundación Centro Histórico de Caracas |
+| Administrador | Usuario `ADMIN_USUARIO` de `.env.local` | `ADMIN_CONTRASENA` de `.env.local` | Administrador del sistema (gestión de actores, A-01) |
+
+- Los 28 usuarios de los datos de prueba (10 visitantes, 5 guías, 8 comercios y 5 instituciones) tienen la contraseña `Rutas2026`, salvo Lukas Schneider (pasaporte `C4F7K21`), que tiene `Berlin2026` porque `db/14_modificacion.sql` la cambia.
+- Un visitante nuevo se puede registrar sin sesión con el enlace **Registrarme como visitante** del inicio de sesión (P-02).
 
 ## Estructura
 
