@@ -301,4 +301,14 @@ REVOKE EXECUTE ON FUNCTION fn_credenciales_afectadas(INTEGER) FROM rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_reporte_desempeno_guia(VARCHAR, VARCHAR, DATE) FROM rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_hoja_de_ruta(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR) FROM rol_consulta;
 
+-- Reporte de Samuel REQ-REP-02 (I-11, 05 sección 11): lee recorrido, visitante y
+-- accesibilidad_visitante, que la institución no puede leer. Como los reportes de Héctor,
+-- corre con los permisos del dueño y solo devuelve totales, promedios, porcentajes y la
+-- cantidad de visitantes por país (nunca documentos ni nombres). Solo para la institución
+-- (rol_admin lo ejecuta por la sección 6).
+ALTER FUNCTION fn_reporte_afluencia_seguridad(VARCHAR, VARCHAR, DATE, DATE)
+    SECURITY DEFINER SET search_path = rutas, extensions;
+REVOKE EXECUTE ON FUNCTION fn_reporte_afluencia_seguridad(VARCHAR, VARCHAR, DATE, DATE) FROM rol_consulta;
+GRANT EXECUTE ON FUNCTION fn_reporte_afluencia_seguridad(VARCHAR, VARCHAR, DATE, DATE) TO rol_institucion;
+
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA rutas TO rol_anonimo, rol_consulta;
