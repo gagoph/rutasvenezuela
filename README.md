@@ -23,14 +23,16 @@ Plataforma web de rutas turísticas y culturales de Venezuela.
    ```bash
    npm install
    ```
-3. Crear el archivo de variables y completar la cadena de conexión de Supabase (*Connect → Session pooler*):
+3. Crear el archivo de variables y completar la cadena de conexión de Supabase (*Connect → Session pooler*), las contraseñas y el secreto de sesión:
    ```bash
    cp .env.example .env.local
    ```
-4. Crear la base de datos completa (tablas, lógica, seguridad y datos de prueba):
+   Por ahora pon la cadena con el usuario `postgres` en `DATABASE_URL_DUENO` y en `DATABASE_URL`.
+4. Crear la base de datos completa (tablas, lógica, seguridad y datos de prueba). Se ejecuta con el usuario `postgres` (`DATABASE_URL_DUENO`):
    ```bash
    bash db/ejecutar_todo.sh
    ```
+   Después cambia `DATABASE_URL` al usuario de la aplicación: `app_rutas.<ref del proyecto>` con la contraseña `APP_DB_PASSWORD`. Así la app solo puede hacer lo que permite el rol del actor que inició sesión (`db/08_seguridad_hector.sql`).
 5. Iniciar la aplicación y abrir http://localhost:3000 :
    ```bash
    npm run dev

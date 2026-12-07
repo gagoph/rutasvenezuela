@@ -215,7 +215,7 @@ Cada restricción del modelo lógico lleva un comentario con su número, por eje
 
 **Datos de prueba:** cada tabla con datos venezolanos reales y coherentes: estados, municipios y parroquias reales, hitos que existen (Panteón Nacional, casco colonial de Coro, Teleférico de Mérida), coordenadas reales y fechas alrededor de 2026. Sin el script de datos la profesora no revisa el proyecto.
 
-**Conexión:** en Supabase, *Connect* → *Session pooler*, copiar la cadena de conexión y ponerla en `.env.local` como `DATABASE_URL`. La misma cadena sirve para `psql` y para `ejecutar_todo.sh`.
+**Conexión:** en Supabase, *Connect* → *Session pooler*, copiar la cadena de conexión y ponerla en `.env.local` como `DATABASE_URL_DUENO` (usuario `postgres`): la usan `psql` y `ejecutar_todo.sh`. La app usa `DATABASE_URL` con el usuario `app_rutas.<ref>` y la contraseña `APP_DB_PASSWORD`, que crea `08_seguridad_hector.sql`; cada consulta pasa por `ejecutar`/`consultar`/`transaccion` de `lib/db.js`, que aplican el rol del actor (nunca `pool.query` directo).
 
 ## Frontend y backend
 

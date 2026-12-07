@@ -27,6 +27,7 @@ Bloque 1: Actores, Incidencias, Recorridos, Visitas y Evaluaciones
 | Función (reporte) | fn_reporte_desempeno_guia | db/07_logica_hector.sql | REQ-REP-04 |
 | Función (reporte) | fn_hoja_de_ruta | db/07_logica_hector.sql | REQ-REP-05 |
 | Procedimiento | sp_dar_de_baja_visitante | db/07_logica_hector.sql | REQ-CRUD-08 (dar de baja la cuenta) |
+| Función | fn_resumen_ruta | db/07_logica_hector.sql | Detalle de ruta (V-02): promedios y creador sin abrir datos personales |
 | Seguridad | Roles rol_anonimo, rol_consulta, rol_visitante, rol_guia, rol_comercio, rol_institucion, rol_admin; usuarios app_rutas y admin_rutas; privilegios de objeto de los tres bloques | db/08_seguridad_hector.sql | Privilegios de sistema y de objeto por actor |
 | Datos de prueba | Usuarios, visitantes, guías, comercios e instituciones | db/11_datos_3_actores_hector.sql | Todas las tablas de actores |
 | Datos de prueba | Recorridos, visitas, evaluaciones, incidencias y prórrogas | db/13_datos_5_recorridos_incidencias_hector.sql | Tablas de incidencias, recorridos, visitas y evaluaciones |

@@ -6,12 +6,15 @@
 // que devuelva el resultado completo, así que estas dos funciones lo envuelven SIN modificar db.js:
 //   consultar(sql, params)             -> { rows, rowCount }
 //   transaccion(async (q) => {...})    -> BEGIN ... COMMIT; q(sql, params) -> { rows, rowCount }
-import { pool, transaccion as transaccionBase } from '@/lib/db';
+import { ejecutar, transaccion as transaccionBase } from '@/lib/db';
 
-export function consultar(sql, parametros = []) {
-  return pool.query(sql, parametros);
+export function consultar(sql, parametros = [], opciones = {}) {
+  return ejecutar(sql, parametros, opciones);
 }
 
-export function transaccion(trabajo) {
-  return transaccionBase((cliente) => trabajo((sql, parametros = []) => cliente.query(sql, parametros)));
+export function transaccion(trabajo, opciones = {}) {
+  return transaccionBase(
+    (cliente) => trabajo((sql, parametros = []) => cliente.query(sql, parametros)),
+    opciones
+  );
 }
