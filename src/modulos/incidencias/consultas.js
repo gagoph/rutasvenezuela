@@ -154,6 +154,10 @@ export async function registrarIncidencia(sesion, datos) {
   const estimada = fecha(datos.fecha_estimada_resolucion, 'Fecha estimada de resolución');
   const narrativa = texto(datos.narrativa, 'Narrativa del evento', { max: 2000 });
   const sev = severidad(datos.severidad);
+  // R17 se revisa aquí para dar su mensaje: en la base, el trigger de R24 se ejecuta antes que el CHECK
+  if (estimada < deteccion.slice(0, 10)) {
+    throw invalido('La fecha estimada de resolución no puede ser anterior al día de detección (Restricción 17)');
+  }
 
   // Exactamente uno: un hito o un tramo (R19). Se valida aquí para dar un mensaje claro.
   let hito = [null, null, null, null];
@@ -215,6 +219,8 @@ export async function cerrarIncidencia(sesion, id) {
 // ---------- FVA-02: aviso por correo ----------
 
 const dma = (iso) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '');
+// "incidencia crítica", no "incidencia crítico"
+const SEVERIDAD_FEMENINO = { bajo: 'baja', medio: 'media', crítico: 'crítica' };
 
 /**
  * Destinatarios y texto del aviso de una incidencia activa. El correo se envía desde el
@@ -242,14 +248,14 @@ export async function avisoIncidencia(id) {
     .join('; ');
   const institucion = inc.institucion_conf ?? (inc.tipo_reportante === 'institución' ? inc.nombre_reportante : null);
 
-  const asunto = `Aviso RutasVenezuela: incidencia ${inc.severidad} en ${inc.afecta}`;
+  const asunto = `Aviso RutasVenezuela: incidencia ${SEVERIDAD_FEMENINO[inc.severidad]} en ${inc.afecta}`;
   const cuerpoCorreo = [
     'Hola:',
     '',
     'Te escribimos porque tienes una credencial programada en RutasVenezuela que puede verse afectada por una incidencia confirmada.',
     '',
     `Afecta a: ${inc.afecta}`,
-    `Severidad: ${inc.severidad}`,
+    `Severidad: ${SEVERIDAD_FEMENINO[inc.severidad]}`,
     `Qué pasó: ${inc.narrativa}`,
     `Resolución estimada: ${dma(inc.fecha_limite)}`,
     ...(textoAlternos ? [`Accesos alternos habilitados: ${textoAlternos}`] : []),
