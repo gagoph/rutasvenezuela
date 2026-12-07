@@ -118,6 +118,15 @@ BEGIN
 END;
 $$;
 
+-- Consultas públicas de Héctor (CON-01 y CON-02, 07 pasos 9 y 10): para los promedios y las
+-- reseñas leen visita, recorrido y visitante, que rol_consulta no puede leer. Solo devuelven
+-- promedios y reseñas con nombre de pila e inicial del apellido, nunca documentos ni fechas
+-- de visita o recorrido.
+ALTER FUNCTION fn_ficha_hito(VARCHAR, VARCHAR, VARCHAR, VARCHAR)
+    SECURITY DEFINER SET search_path = rutas, extensions;
+ALTER FUNCTION fn_rutas_por_region(VARCHAR, VARCHAR, VARCHAR, VARCHAR, SMALLINT, INTEGER)
+    SECURITY DEFINER SET search_path = rutas, extensions;
+
 -- ---------------------------------------------
 -- 5. Privilegios sobre los objetos de Héctor (Bloque 1)
 -- ---------------------------------------------
@@ -177,6 +186,12 @@ GRANT EXECUTE ON PROCEDURE sp_confirmar_incidencia(INTEGER, VARCHAR, VARCHAR, DA
                            sp_cerrar_incidencia(INTEGER, VARCHAR)
     TO rol_institucion;
 GRANT EXECUTE ON FUNCTION fn_credenciales_afectadas(INTEGER) TO rol_institucion;
+
+-- Ficha de hito (CON-01) y rutas por región y categoría (CON-02): consultas públicas para
+-- todos los actores con sesión y el administrador (no para rol_anonimo).
+GRANT EXECUTE ON FUNCTION fn_ficha_hito(VARCHAR, VARCHAR, VARCHAR, VARCHAR),
+                          fn_rutas_por_region(VARCHAR, VARCHAR, VARCHAR, VARCHAR, SMALLINT, INTEGER)
+    TO rol_consulta, rol_admin;
 
 -- ---------------------------------------------
 -- 6. Administrador: todo el esquema, menos LEER las contraseñas
