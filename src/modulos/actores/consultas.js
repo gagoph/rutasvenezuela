@@ -1,7 +1,8 @@
 // Autor: Héctor Gago (C.I. 31.065.384)
 // Módulo: actores. Funciones que llaman a la base (solo del lado del servidor), siempre con parámetros $1, $2...
 //
-// Gestión de actores A-01 (CRUD-08 a 11). Reglas que hay que respetar al guardar:
+// Gestión de actores A-01 (CRUD-08 a 11: visitantes, guías, comercios, instituciones).
+// Reglas que hay que respetar al guardar:
 // - R29 y R28 son CONSTRAINT TRIGGER DEFERRED (07_logica_hector.sql): se revisan en el COMMIT.
 //   Por eso el usuario, el actor y sus partes (accesibilidad, idiomas, horarios) se guardan
 //   en UNA transacción: si algo falla, no queda nada a medias.
@@ -9,7 +10,7 @@
 // - El identificador del actor (su llave primaria) no se cambia al editar.
 import { ejecutar, transaccion } from '@/lib/db';
 import { listar } from '@/lib/listado';
-import { invalido, noEncontrado, numero, texto } from '@/lib/api';
+import { hora, invalido, noEncontrado, numero, texto } from '@/lib/api';
 import { conMensajes } from './errores';
 
 // ---------- utilidades ----------
@@ -288,6 +289,137 @@ export function eliminarGuia(rtn, licencia) {
     const { rows } = await c.query(
       'DELETE FROM guia WHERE num_rtn = $1 AND cod_licencia = $2 RETURNING id_usuario', [rtn, licencia]);
     if (rows.length === 0) throw noEncontrado('No se encontró el guía');
+    await c.query('DELETE FROM usuario WHERE id_usuario = $1', [rows[0].id_usuario]);
+    return { eliminado: true };
+  }));
+}
+
+
+// ============================== COMERCIOS (CRUD-10) ==============================
+// Llave: RIF. Horario comercial: atributo multivaluado (horario_comercio).
+// Reglas de la base que se ven aquí:
+//   R5 aforo > 0 · R7 latitud/longitud · R14 distancia dentro del tramo (CHECK + trigger)
+//   R15 razón social y permiso sanitario únicos · R16 un RIF no es comercio e institución a la vez
+//   R6 día válido · R12 apertura < cierre · R13 horarios del mismo día sin solaparse
+//   R28 al menos un horario (trigger DEFERRED: se revisa al COMMIT)
+
+export const DIAS_SEMANA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+
+export function listarComercios(params) {
+  const categoria = (params.get('categoria') ?? '').trim();
+  return listar(ejecutar, {
+    select: `c.rif, c.razon_social, c.categoria_com, c.aforo, c.num_permiso_san, c.cod_via, c.num_tramo,
+             c.distancia_inicio, v.nombre AS via_nombre,
+             (SELECT count(*)::int FROM horario_comercio h WHERE h.rif = c.rif) AS horarios`,
+    from: 'comercio c LEFT JOIN via v ON v.cod_via = c.cod_via',
+    columnasBuscar: ['c.rif', 'c.razon_social', 'c.categoria_com', 'c.num_permiso_san', 'v.nombre'],
+    columnasOrden: {
+      rif: 'c.rif', razon_social: 'c.razon_social', categoria_com: 'c.categoria_com', aforo: 'c.aforo',
+      num_permiso_san: 'c.num_permiso_san', via_nombre: 'v.nombre',
+    },
+    ordenDefecto: 'c.razon_social',
+    // Filtro por categoría: el texto va como parámetro ($1), nunca dentro del SQL
+    filtros: categoria ? [{ sql: 'c.categoria_com = ?', valor: categoria }] : [],
+  }, params);
+}
+
+export async function obtenerComercio(rif) {
+  const { rows } = await ejecutar(
+    `SELECT c.rif, c.razon_social, c.categoria_com, c.aforo, c.num_permiso_san, c.cuenta_bancaria,
+            c.latitud, c.longitud, c.elevacion, c.cod_via, c.num_tramo, c.distancia_inicio,
+            COALESCE((SELECT json_agg(json_build_object('dia_semana', h.dia_semana,
+                                                        'hora_apert', to_char(h.hora_apert, 'HH24:MI'),
+                                                        'hora_cierr', to_char(h.hora_cierr, 'HH24:MI'))
+                                      ORDER BY array_position($2::text[], h.dia_semana::text), h.hora_apert)
+                        FROM horario_comercio h WHERE h.rif = c.rif), '[]') AS horarios
+       FROM comercio c
+      WHERE c.rif = $1`, [rif, DIAS_SEMANA]);
+  if (rows.length === 0) throw noEncontrado('No se encontró el comercio');
+  return rows[0];
+}
+
+// Categorías ya usadas (la lista es abierta, Decisión 42) más las sugeridas del diseño
+export async function opcionesComercios() {
+  const { rows } = await ejecutar('SELECT DISTINCT categoria_com AS v FROM comercio ORDER BY 1');
+  const sugeridas = ['gastronomía', 'sanitario', 'alquiler de equipos', 'transporte especializado', 'artesanía', 'hospedaje'];
+  return { categorias: [...new Set([...rows.map((r) => r.v), ...sugeridas])].sort((a, b) => a.localeCompare(b, 'es')) };
+}
+
+function datosComercio(d) {
+  const horarios = (Array.isArray(d.horarios) ? d.horarios : []).map((h, i) => ({
+    dia_semana: texto(h?.dia_semana, `Día del horario ${i + 1}`, { max: 10 }),
+    hora_apert: hora(h?.hora_apert, `Apertura del horario ${i + 1}`),
+    hora_cierr: hora(h?.hora_cierr, `Cierre del horario ${i + 1}`),
+  }));
+  return {
+    razon_social: texto(d.razon_social, 'Razón social', { max: 150 }),
+    categoria_com: texto(d.categoria_com, 'Categoría comercial', { max: 60 }).toLowerCase(),
+    aforo: numero(d.aforo, 'Aforo', { entero: true }),                    // > 0: R5 en la base
+    num_permiso_san: identificador(d.num_permiso_san, 'N.º de permiso sanitario', 30),
+    cuenta_bancaria: texto(d.cuenta_bancaria, 'Cuenta bancaria', { max: 20 }),
+    latitud: numero(d.latitud, 'Latitud'),                                // rango: R7 en la base
+    longitud: numero(d.longitud, 'Longitud'),
+    elevacion: numero(d.elevacion, 'Elevación'),
+    cod_via: numero(d.cod_via, 'Vía', { entero: true }),
+    num_tramo: numero(d.num_tramo, 'Tramo', { entero: true }),
+    distancia_inicio: numero(d.distancia_inicio, 'Distancia desde el inicio del tramo'), // R14 en la base
+    horarios,                                                             // al menos uno: R28 en la base
+  };
+}
+
+// Reemplaza los horarios. Se insertan uno por uno: el trigger de R13 compara cada uno
+// con los que ya entraron, así detecta también solapes dentro de la lista nueva.
+async function guardarHorarios(c, rif, horarios) {
+  await c.query('DELETE FROM horario_comercio WHERE rif = $1', [rif]);
+  for (const h of horarios) {
+    await c.query('INSERT INTO horario_comercio (rif, dia_semana, hora_apert, hora_cierr) VALUES ($1, $2, $3, $4)',
+      [rif, h.dia_semana, h.hora_apert, h.hora_cierr]);
+  }
+}
+
+const valoresComercio = (m) => [m.razon_social, m.categoria_com, m.aforo, m.num_permiso_san, m.cuenta_bancaria,
+  m.latitud, m.longitud, m.elevacion, m.cod_via, m.num_tramo, m.distancia_inicio];
+
+export function crearComercio(d) {
+  const rif = identificador(d.rif, 'RIF', 15);
+  const clave = contrasena(d.contrasena, { obligatoria: true });
+  const m = datosComercio(d);
+  return conMensajes(() => transaccion(async (c) => {
+    const idUsuario = await crearUsuario(c, clave);
+    await c.query(
+      `INSERT INTO comercio (rif, razon_social, categoria_com, aforo, num_permiso_san, cuenta_bancaria,
+                             latitud, longitud, elevacion, cod_via, num_tramo, distancia_inicio, id_usuario)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [rif, ...valoresComercio(m), idUsuario]);
+    await guardarHorarios(c, rif, m.horarios);
+    return { rif };
+  }));
+}
+
+export function actualizarComercio(rif, d) {
+  const clave = contrasena(d.contrasena, { obligatoria: false });
+  const m = datosComercio(d);
+  return conMensajes(() => transaccion(async (c) => {
+    const { rows } = await c.query(
+      `UPDATE comercio SET razon_social = $2, categoria_com = $3, aforo = $4, num_permiso_san = $5,
+              cuenta_bancaria = $6, latitud = $7, longitud = $8, elevacion = $9, cod_via = $10,
+              num_tramo = $11, distancia_inicio = $12
+        WHERE rif = $1
+       RETURNING id_usuario`,
+      [rif, ...valoresComercio(m)]);
+    if (rows.length === 0) throw noEncontrado('No se encontró el comercio');
+    await guardarHorarios(c, rif, m.horarios);
+    await cambiarContrasena(c, rows[0].id_usuario, clave);
+    return { rif };
+  }));
+}
+
+// Los horarios se borran solos (ON DELETE CASCADE). Si promueve experiencias, ofrece servicios
+// o validó credenciales, la llave foránea lo impide.
+export function eliminarComercio(rif) {
+  return conMensajes(() => transaccion(async (c) => {
+    const { rows } = await c.query('DELETE FROM comercio WHERE rif = $1 RETURNING id_usuario', [rif]);
+    if (rows.length === 0) throw noEncontrado('No se encontró el comercio');
     await c.query('DELETE FROM usuario WHERE id_usuario = $1', [rows[0].id_usuario]);
     return { eliminado: true };
   }));
