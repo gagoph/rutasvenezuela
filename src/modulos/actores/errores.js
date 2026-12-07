@@ -33,6 +33,11 @@ const MENSAJES = {
   ck_horario_comercio_horas: 'En cada horario, la hora de apertura debe ser anterior a la de cierre (Restricción 12)',
   pk_horario_comercio: 'Hay dos horarios del mismo día con la misma hora de apertura',
   fk_comercio_tramo: 'El tramo seleccionado no existe',
+  // Instituciones (R16 la da el trigger con su propio mensaje)
+  pk_institucion: 'Ya existe una institución con ese RIF',
+  uq_institucion_denominacion_oficial: 'Ya existe una institución con esa denominación oficial (Restricción 15)',
+  uq_institucion_id_usuario: 'Ese usuario ya pertenece a otra institución (Restricción 30)',
+  ck_institucion_nivel_competencia: 'El nivel de competencia debe ser nacional, estadal, municipal o parroquial (Restricción 8)',
 };
 
 /** Si el error es de una restricción conocida, lo cambia por uno con mensaje claro. */

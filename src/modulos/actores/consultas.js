@@ -424,3 +424,85 @@ export function eliminarComercio(rif) {
     return { eliminado: true };
   }));
 }
+
+
+// ============================== INSTITUCIONES (CRUD-11) ==============================
+// Llave: RIF institucional. Reglas de la base: R8 nivel de competencia, R15 denominación única,
+// R16 un RIF no es institución y comercio a la vez (trigger en las dos tablas).
+
+export const NIVELES_COMPETENCIA = ['nacional', 'estadal', 'municipal', 'parroquial'];
+
+export function listarInstituciones(params) {
+  const nivel = params.get('nivel_competencia');
+  return listar(ejecutar, {
+    select: `i.rif, i.denominacion_oficial, i.nivel_competencia, i.nombre_funcionario_enlace, i.decreto_adscripcion,
+             (SELECT count(*)::int FROM incidencia n
+               WHERE i.rif IN (n.rif_inst_rep, n.rif_inst_conf, n.rif_inst_cier)) AS incidencias`,
+    from: 'institucion i',
+    columnasBuscar: ['i.rif', 'i.denominacion_oficial', 'i.nombre_funcionario_enlace', 'i.decreto_adscripcion'],
+    columnasOrden: {
+      rif: 'i.rif', denominacion_oficial: 'i.denominacion_oficial', nivel_competencia: 'i.nivel_competencia',
+      nombre_funcionario_enlace: 'i.nombre_funcionario_enlace',
+    },
+    ordenDefecto: 'i.denominacion_oficial',
+    filtros: NIVELES_COMPETENCIA.includes(nivel) ? [{ sql: 'i.nivel_competencia = ?', valor: nivel }] : [],
+  }, params);
+}
+
+export async function obtenerInstitucion(rif) {
+  const { rows } = await ejecutar(
+    `SELECT rif, denominacion_oficial, nivel_competencia, nombre_funcionario_enlace, decreto_adscripcion
+       FROM institucion WHERE rif = $1`, [rif]);
+  if (rows.length === 0) throw noEncontrado('No se encontró la institución');
+  return rows[0];
+}
+
+function datosInstitucion(d) {
+  return {
+    denominacion_oficial: texto(d.denominacion_oficial, 'Denominación oficial', { max: 150 }),
+    nivel_competencia: texto(d.nivel_competencia, 'Nivel de competencia', { max: 12 }), // R8 en la base
+    nombre_funcionario_enlace: texto(d.nombre_funcionario_enlace, 'Funcionario enlace', { max: 120 }),
+    decreto_adscripcion: texto(d.decreto_adscripcion, 'Decreto de adscripción', { max: 150 }),
+  };
+}
+
+export function crearInstitucion(d) {
+  const rif = identificador(d.rif, 'RIF institucional', 15);
+  const clave = contrasena(d.contrasena, { obligatoria: true });
+  const n = datosInstitucion(d);
+  return conMensajes(() => transaccion(async (c) => {
+    const idUsuario = await crearUsuario(c, clave);
+    await c.query(
+      `INSERT INTO institucion (rif, denominacion_oficial, nivel_competencia, nombre_funcionario_enlace,
+                                decreto_adscripcion, id_usuario)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [rif, n.denominacion_oficial, n.nivel_competencia, n.nombre_funcionario_enlace, n.decreto_adscripcion, idUsuario]);
+    return { rif };
+  }));
+}
+
+export function actualizarInstitucion(rif, d) {
+  const clave = contrasena(d.contrasena, { obligatoria: false });
+  const n = datosInstitucion(d);
+  return conMensajes(() => transaccion(async (c) => {
+    const { rows } = await c.query(
+      `UPDATE institucion SET denominacion_oficial = $2, nivel_competencia = $3,
+              nombre_funcionario_enlace = $4, decreto_adscripcion = $5
+        WHERE rif = $1
+       RETURNING id_usuario`,
+      [rif, n.denominacion_oficial, n.nivel_competencia, n.nombre_funcionario_enlace, n.decreto_adscripcion]);
+    if (rows.length === 0) throw noEncontrado('No se encontró la institución');
+    await cambiarContrasena(c, rows[0].id_usuario, clave);
+    return { rif };
+  }));
+}
+
+// Su usuario se borra junto con ella (R29). Si reportó, confirmó o cerró incidencias, la llave foránea lo impide.
+export function eliminarInstitucion(rif) {
+  return conMensajes(() => transaccion(async (c) => {
+    const { rows } = await c.query('DELETE FROM institucion WHERE rif = $1 RETURNING id_usuario', [rif]);
+    if (rows.length === 0) throw noEncontrado('No se encontró la institución');
+    await c.query('DELETE FROM usuario WHERE id_usuario = $1', [rows[0].id_usuario]);
+    return { eliminado: true };
+  }));
+}
