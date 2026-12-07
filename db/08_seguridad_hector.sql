@@ -163,6 +163,19 @@ GRANT SELECT (tipo_documento, num_documento, nombres, apellidos, correo) ON visi
 GRANT EXECUTE ON FUNCTION fn_incidencias_vencidas(), fn_fecha_limite_incidencia(INTEGER, DATE)
     TO rol_institucion, rol_admin;
 
+-- Ciclo de vida de una incidencia (CRUD-13): reportar lo hacen visitante, guía e institución;
+-- confirmar, descartar (borra el reporte), prorrogar, cerrar y el aviso FVA-02, solo la institución.
+GRANT DELETE ON incidencia TO rol_institucion;
+GRANT EXECUTE ON FUNCTION fn_registrar_incidencia(TIMESTAMP, DATE, TEXT, VARCHAR, VARCHAR, VARCHAR,
+        VARCHAR, VARCHAR, INTEGER, INTEGER, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR)
+    TO rol_visitante, rol_guia, rol_institucion;
+GRANT EXECUTE ON PROCEDURE sp_confirmar_incidencia(INTEGER, VARCHAR, VARCHAR, DATE),
+                           sp_descartar_incidencia(INTEGER),
+                           sp_registrar_prorroga(INTEGER, DATE, TEXT),
+                           sp_cerrar_incidencia(INTEGER, VARCHAR)
+    TO rol_institucion;
+GRANT EXECUTE ON FUNCTION fn_credenciales_afectadas(INTEGER) TO rol_institucion;
+
 -- ---------------------------------------------
 -- 6. Administrador: todo el esquema, menos LEER las contraseñas
 -- ---------------------------------------------
@@ -237,5 +250,12 @@ GRANT EXECUTE ON ALL ROUTINES IN SCHEMA rutas TO rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_login(VARCHAR, VARCHAR, VARCHAR, TEXT) FROM rol_consulta;
 REVOKE EXECUTE ON PROCEDURE sp_cambiar_contrasena(INTEGER, TEXT, TEXT) FROM rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_incidencias_vencidas() FROM rol_consulta;
+REVOKE EXECUTE ON FUNCTION fn_registrar_incidencia(TIMESTAMP, DATE, TEXT, VARCHAR, VARCHAR, VARCHAR,
+        VARCHAR, VARCHAR, INTEGER, INTEGER, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR) FROM rol_consulta;
+REVOKE EXECUTE ON PROCEDURE sp_confirmar_incidencia(INTEGER, VARCHAR, VARCHAR, DATE),
+                            sp_descartar_incidencia(INTEGER),
+                            sp_registrar_prorroga(INTEGER, DATE, TEXT),
+                            sp_cerrar_incidencia(INTEGER, VARCHAR) FROM rol_consulta;
+REVOKE EXECUTE ON FUNCTION fn_credenciales_afectadas(INTEGER) FROM rol_consulta;
 
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA rutas TO rol_anonimo, rol_consulta;
