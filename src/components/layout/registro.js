@@ -34,7 +34,7 @@ const RUTA_DE = {
     'I-11': '/reportes/afluencia',
     'I-07': '/rutas',
     'V-02': '/rutas/[id]',
-    'V-04': '/rutas/dinamica',
+    'V-04': '/rutas/nueva',
     'C-02': '/reportes/rendimiento-comercial',
     'I-05': '/red-vial',
     'I-06': '/paradas',
@@ -49,7 +49,7 @@ const RUTA_DE = {
 const ENLACE_DE = {
     'I-04': '/hitos/1',
     'I-09': '/incidencias/1?estado=preliminar',
-    'V-02': '/rutas/1'
+    'V-02': '/rutas/Distrito%2520Capital%7CLibertador%7CCentro%2520Hist%25C3%25B3rico'
 };
 /* Usuarios conectados por rol (docs/04_arquitectura.md) */
 export const USUARIOS = {
@@ -185,7 +185,7 @@ export function menuDelActor(actor) {
  */
 export function buscarPantalla(pathname, rolParam) {
     const ruta = pathname.toLowerCase().replace(/\/+$/, '') || '/';
-    // Primero las rutas exactas ('/rutas/dinamica'), después las de parámetro ('/rutas/[id]').
+    // Primero las rutas exactas ('/rutas/nueva'), después las de parámetro ('/rutas/[id]').
     const exactas = pantallas.filter((p) => p.ruta === ruta);
     const candidatas = exactas.length ? exactas : pantallas.filter((p) => coincide(p.ruta, ruta));
     if (candidatas.length <= 1)
