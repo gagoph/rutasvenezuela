@@ -13,8 +13,9 @@ export default async function PanelLayout({ children }) {
   const sesion = await leerSesion();
   if (!sesion) redirect('/login');
 
-  // Al navegador solo pasa lo que se muestra en pantalla (nombre y actor), no la cookie.
-  const usuario = { nombre: sesion.nombre, rol: NOMBRE_ROL[sesion.rol] };
+  // Al navegador solo pasa lo que se muestra en pantalla (nombre y actor) y el actor para
+  // armar el menú, no la cookie.
+  const usuario = { nombre: sesion.nombre, rol: NOMBRE_ROL[sesion.rol], actor: sesion.rol };
 
   return (
     <Suspense fallback={null}>

@@ -10,7 +10,8 @@ import { usePantallaActual } from '@/components/layout/usePantallaActual';
 /**
  * Marco de todas las pantallas: menú lateral (oculto con ?captura=1), barra superior con el
  * usuario conectado y <main data-pantalla> con el encabezado de la pantalla.
- * usuario: { nombre, rol } del actor con sesión (lo pasa app/(panel)/layout.jsx).
+ * usuario: { nombre, rol, actor } del actor con sesión (lo pasa app/(panel)/layout.jsx);
+ * `actor` (visitante, guia…) decide qué pantallas muestra el menú.
  */
 export function Shell({ usuario, children }) {
   const captura = useModoCaptura();
@@ -18,7 +19,7 @@ export function Shell({ usuario, children }) {
 
   return (
     <div className="flex min-h-screen">
-      {!captura && <Menu />}
+      {!captura && <Menu actor={usuario?.actor} />}
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-14 items-center justify-between border-b border-borde bg-superficie px-10">
