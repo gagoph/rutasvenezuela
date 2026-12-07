@@ -20,5 +20,7 @@ export const ESTADO = {
 };
 
 export const SEVERIDAD = { bajo: 'Bajo', medio: 'Medio', crítico: 'Crítico' };
+/** Para frases como "severidad crítica". */
+export const SEVERIDAD_FEMENINO = { bajo: 'baja', medio: 'media', crítico: 'crítica' };
 
 export const TIPO_REPORTANTE = { visitante: 'Visitante', 'guía': 'Guía', 'institución': 'Institución' };

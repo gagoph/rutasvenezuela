@@ -113,7 +113,7 @@ export default function BandejaIncidencias({ esInstitucion }) {
       {registrada && (
         <Aviso tipo="ok">
           Reporte N.º {numeroReporte(registrada.num_reporte)} registrado ({ESTADO[registrada.estado].texto.toLowerCase()}).{' '}
-          <Link href={`/incidencias/${registrada.num_reporte}`} className="font-medium underline">Ver detalle</Link>
+          <Link href={`/incidencias/${registrada.num_reporte}${registrada.severidad === 'crítico' ? '?aviso=1' : ''}`} className="font-medium underline">Ver detalle</Link>
           {registrada.severidad === 'crítico' && registrada.estado === 'activo' && ' para avisar por correo a los visitantes afectados (FVA-02).'}
         </Aviso>
       )}
