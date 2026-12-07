@@ -109,7 +109,8 @@ BEGIN
         'fn_trg_incidencia_activa_vencida', 'fn_trg_evaluacion_fecha', 'fn_trg_recorrido_fin_evaluado',
         'fn_trg_guia_completo', 'fn_trg_comercio_con_horario', 'fn_trg_usuario_un_solo_actor',
         'fn_trg_usuario_con_actor', 'fn_trg_usuario_cifrar_contrasena',
-        'fn_trg_comercio_distancia_tramo', 'fn_trg_tramo_longitud_comercios']
+        'fn_trg_comercio_distancia_tramo', 'fn_trg_tramo_longitud_comercios',
+        'fn_trg_recorrido_visita_no_futuro']
     LOOP
         EXECUTE format('ALTER FUNCTION rutas.%I() SECURITY DEFINER SET search_path = rutas, extensions',
                        v_funcion);
@@ -138,9 +139,10 @@ GRANT EXECUTE ON PROCEDURE sp_cambiar_contrasena(INTEGER, TEXT, TEXT)
     TO rol_visitante, rol_guia, rol_comercio, rol_institucion;
 
 -- Visitante: su perfil, sus recorridos, visitas y evaluaciones, y reportar incidencias.
+-- Puede borrar un recorrido (por ejemplo, uno abandonado); su evaluación se borra con él (ON DELETE CASCADE).
 GRANT SELECT, UPDATE ON visitante TO rol_visitante;
 GRANT SELECT, INSERT, UPDATE, DELETE ON accesibilidad_visitante TO rol_visitante;
-GRANT SELECT, INSERT, UPDATE ON recorrido TO rol_visitante;
+GRANT SELECT, INSERT, UPDATE, DELETE ON recorrido TO rol_visitante;
 GRANT SELECT, INSERT, DELETE ON visita TO rol_visitante;
 GRANT INSERT, UPDATE, DELETE ON evaluacion TO rol_visitante;
 GRANT INSERT ON incidencia TO rol_visitante;
