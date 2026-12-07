@@ -3,7 +3,8 @@
 // V-05 Mis recorridos y visitas (CRUD-14). Dos pestañas con su conteo:
 //   Recorridos: iniciar (o registrar uno pasado), finalizar, evaluar (V-06) y eliminar.
 //   Visitas a hitos: registrar, evaluar (V-06) y eliminar.
-// Tablas con paginado, búsqueda y orden en el servidor (TablaDatos de Andrés).
+// Tablas con paginado, búsqueda y orden en el servidor (TablaDatos de Andrés). Cada pestaña lleva su `key`
+// para que React no reutilice la tabla de la otra (sus filas no tienen las mismas columnas).
 // Al eliminar un recorrido o una visita evaluados, su evaluación se borra con él (ON DELETE CASCADE).
 // ?hito=estado|municipio|parroquia|hito (desde la ficha de hito, V-03) abre "Registrar visita" con ese hito.
 import { useEffect, useState } from 'react';
@@ -40,7 +41,10 @@ const COLUMNAS_RECORRIDOS = [
   { clave: 'fin', titulo: 'Fin', render: (f) => fechaCorta(f.fin) },
   {
     clave: 'estado', titulo: 'Estado',
-    render: (f) => <ChipEstado estado={ESTADO_RECORRIDO[f.estado].color}>{ESTADO_RECORRIDO[f.estado].texto}</ChipEstado>,
+    render: (f) => {
+      const estado = ESTADO_RECORRIDO[f.estado];
+      return estado ? <ChipEstado estado={estado.color}>{estado.texto}</ChipEstado> : null;
+    },
   },
 ];
 
@@ -146,7 +150,7 @@ export default function MisRecorridos({ hitoInicial = null }) {
               <button type="button" className={estiloBoton} onClick={() => abrir('iniciar')}>Iniciar recorrido</button>
             </div>
             <TablaDatos
-              url="/api/recorridos" columnas={COLUMNAS_RECORRIDOS} version={version}
+              key="recorridos" url="/api/recorridos" columnas={COLUMNAS_RECORRIDOS} version={version}
               claveFila={(f) => f.clave} ordenInicial="inicio" dirInicial="desc"
               placeholder="Buscar por ruta, municipio o estado…" acciones={accionesRecorrido}
             />
@@ -158,7 +162,7 @@ export default function MisRecorridos({ hitoInicial = null }) {
               <button type="button" className={estiloBoton} onClick={() => abrir('visita')}>Registrar visita</button>
             </div>
             <TablaDatos
-              url="/api/visitas" columnas={COLUMNAS_VISITAS} version={version}
+              key="visitas" url="/api/visitas" columnas={COLUMNAS_VISITAS} version={version}
               claveFila={(f) => f.clave} ordenInicial="fecha" dirInicial="desc"
               placeholder="Buscar por hito, parroquia, municipio o estado…" acciones={accionesVisita}
             />
