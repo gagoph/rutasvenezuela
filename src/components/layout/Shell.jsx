@@ -10,8 +10,9 @@ import { usePantallaActual } from '@/components/layout/usePantallaActual';
 /**
  * Marco de todas las pantallas: menú lateral (oculto con ?captura=1), barra superior con el
  * usuario conectado y <main data-pantalla> con el encabezado de la pantalla.
+ * usuario: { nombre, rol } del actor con sesión (lo pasa app/(panel)/layout.jsx).
  */
-export function Shell({ children }) {
+export function Shell({ usuario, children }) {
   const captura = useModoCaptura();
   const pantalla = usePantallaActual();
 
@@ -31,7 +32,7 @@ export function Shell({ children }) {
           ) : (
             <span />
           )}
-          <UsuarioConectado />
+          <UsuarioConectado usuario={usuario} ocultarSalir={captura} />
         </div>
 
         <main data-pantalla={pantalla?.codigo} className="relative flex-1 px-10 pb-16 pt-8">
