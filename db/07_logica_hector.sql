@@ -584,3 +584,245 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_tramo_longitud_comercios
     BEFORE UPDATE OF longitud ON tramo
     FOR EACH ROW EXECUTE FUNCTION fn_trg_tramo_longitud_comercios();
+
+-- =============================================
+-- Paso 7: Ciclo de vida de una incidencia (CRUD-13) y aviso por correo (FVA-02)
+-- =============================================
+-- Las fechas de confirmación y cierre se toman con la hora de Venezuela, porque el
+-- servidor (Supabase) trabaja en UTC y las fechas de detección se escriben en hora local.
+
+-- Registrar una incidencia (V-09 e I-08). La reporta exactamente uno: visitante, guía o
+-- institución (R20). Si la registra una institución nace activa; si no, preliminar (R21).
+CREATE OR REPLACE FUNCTION fn_registrar_incidencia(
+    p_fecha_hora_deteccion TIMESTAMP,
+    p_fecha_estimada       DATE,
+    p_narrativa            TEXT,
+    p_severidad            VARCHAR,
+    p_estado_hito          VARCHAR,
+    p_municipio_hito       VARCHAR,
+    p_parroquia_hito       VARCHAR,
+    p_nombre_hito          VARCHAR,
+    p_cod_via              INTEGER,
+    p_num_tramo            INTEGER,
+    p_tipo_doc_rep         VARCHAR,
+    p_num_doc_rep          VARCHAR,
+    p_rtn_rep              VARCHAR,
+    p_licencia_rep         VARCHAR,
+    p_rif_inst_rep         VARCHAR
+)
+RETURNS INTEGER AS $$
+DECLARE
+    v_num_reporte INTEGER;
+BEGIN
+    IF p_fecha_hora_deteccion > (now() AT TIME ZONE 'America/Caracas') THEN
+        RAISE EXCEPTION 'La fecha y hora de detección (%) no puede ser futura.', p_fecha_hora_deteccion;
+    END IF;
+
+    INSERT INTO incidencia (
+        fecha_hora_deteccion, fecha_estimada_resolucion, narrativa, estado, severidad,
+        estado_hito, municipio_hito, parroquia_hito, nombre_hito, cod_via, num_tramo,
+        tipo_doc_rep, num_doc_rep, rtn_rep, licencia_rep, rif_inst_rep)
+    VALUES (
+        p_fecha_hora_deteccion, p_fecha_estimada, p_narrativa,
+        CASE WHEN p_rif_inst_rep IS NOT NULL THEN 'activo' ELSE 'preliminar' END,
+        p_severidad,
+        p_estado_hito, p_municipio_hito, p_parroquia_hito, p_nombre_hito, p_cod_via, p_num_tramo,
+        p_tipo_doc_rep, p_num_doc_rep, p_rtn_rep, p_licencia_rep, p_rif_inst_rep)
+    RETURNING num_reporte INTO v_num_reporte;
+
+    RETURN v_num_reporte;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Confirmar una incidencia preliminar (I-09). Una institución la ratifica, puede cambiar
+-- la severidad y, si ya venció, fijar una nueva fecha estimada (R24). Pasa a activa (R21, R31).
+CREATE OR REPLACE PROCEDURE sp_confirmar_incidencia(
+    p_num_reporte    INTEGER,
+    p_rif            VARCHAR,
+    p_severidad      VARCHAR DEFAULT NULL,
+    p_fecha_estimada DATE    DEFAULT NULL
+) AS $$
+DECLARE
+    v_estado VARCHAR;
+BEGIN
+    SELECT estado INTO v_estado FROM incidencia WHERE num_reporte = p_num_reporte FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'La incidencia % no existe.', p_num_reporte;
+    END IF;
+    IF v_estado <> 'preliminar' THEN
+        RAISE EXCEPTION 'Solo se puede confirmar una incidencia preliminar (la % está %).', p_num_reporte, v_estado;
+    END IF;
+
+    UPDATE incidencia
+    SET estado                    = 'activo',
+        severidad                 = COALESCE(p_severidad, severidad),
+        fecha_estimada_resolucion = COALESCE(p_fecha_estimada, fecha_estimada_resolucion),
+        rif_inst_conf             = p_rif,
+        fecha_hora_conf           = (now() AT TIME ZONE 'America/Caracas')::TIMESTAMP(0)
+    WHERE num_reporte = p_num_reporte;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Descartar un reporte preliminar que no es verídico (I-09): se elimina.
+CREATE OR REPLACE PROCEDURE sp_descartar_incidencia(p_num_reporte INTEGER) AS $$
+DECLARE
+    v_estado VARCHAR;
+BEGIN
+    SELECT estado INTO v_estado FROM incidencia WHERE num_reporte = p_num_reporte FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'La incidencia % no existe.', p_num_reporte;
+    END IF;
+    IF v_estado <> 'preliminar' THEN
+        RAISE EXCEPTION 'Solo se puede descartar una incidencia preliminar (la % está %).', p_num_reporte, v_estado;
+    END IF;
+
+    DELETE FROM incidencia WHERE num_reporte = p_num_reporte;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Registrar una prórroga (I-09). Solo para incidencias activas, y la nueva fecha debe ser
+-- posterior a la fecha límite vigente (la estimada o la última prórroga). El trigger de R18
+-- revisa además que sea posterior a la fecha estimada.
+CREATE OR REPLACE PROCEDURE sp_registrar_prorroga(
+    p_num_reporte   INTEGER,
+    p_nueva_fecha   DATE,
+    p_justificacion TEXT
+) AS $$
+DECLARE
+    v_estado       VARCHAR;
+    v_fecha_limite DATE;
+BEGIN
+    SELECT estado, fn_fecha_limite_incidencia(num_reporte, fecha_estimada_resolucion)
+    INTO v_estado, v_fecha_limite
+    FROM incidencia WHERE num_reporte = p_num_reporte FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'La incidencia % no existe.', p_num_reporte;
+    END IF;
+    IF v_estado <> 'activo' THEN
+        RAISE EXCEPTION 'Solo se puede prorrogar una incidencia activa (la % está %).', p_num_reporte, v_estado;
+    END IF;
+    IF p_nueva_fecha <= v_fecha_limite THEN
+        RAISE EXCEPTION 'La prórroga (%) debe ser posterior a la fecha límite vigente de la incidencia % (%).',
+            p_nueva_fecha, p_num_reporte, v_fecha_limite;
+    END IF;
+    IF p_justificacion IS NULL OR btrim(p_justificacion) = '' THEN
+        RAISE EXCEPTION 'La prórroga necesita una justificación.';
+    END IF;
+
+    INSERT INTO prorroga_incidencia (num_reporte, nueva_fecha, justificacion)
+    VALUES (p_num_reporte, p_nueva_fecha, btrim(p_justificacion));
+END;
+$$ LANGUAGE plpgsql;
+
+-- Cerrar una incidencia activa (I-09). Pasa a resuelta con la institución y la hora (R22, R23, R31).
+-- Una preliminar no se puede cerrar sin confirmarla antes (R21).
+CREATE OR REPLACE PROCEDURE sp_cerrar_incidencia(p_num_reporte INTEGER, p_rif VARCHAR) AS $$
+DECLARE
+    v_estado VARCHAR;
+BEGIN
+    SELECT estado INTO v_estado FROM incidencia WHERE num_reporte = p_num_reporte FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'La incidencia % no existe.', p_num_reporte;
+    END IF;
+    IF v_estado <> 'activo' THEN
+        RAISE EXCEPTION 'Solo se puede cerrar una incidencia activa (la % está %).', p_num_reporte, v_estado;
+    END IF;
+
+    UPDATE incidencia
+    SET estado          = 'resuelto',
+        rif_inst_cier   = p_rif,
+        fecha_hora_cier = (now() AT TIME ZONE 'America/Caracas')::TIMESTAMP(0)
+    WHERE num_reporte = p_num_reporte;
+END;
+$$ LANGUAGE plpgsql;
+
+-- FVA-02. Credenciales afectadas por una incidencia: las EMITIDAS cuya fecha programada cae
+-- entre la detección y la fecha límite (con prórrogas), y que reservan algo afectado:
+--   - el hito afectado, o una experiencia que lo incluye;
+--   - si es un tramo: un hito con acceso por ese tramo, un comercio ubicado en él, o una
+--     experiencia que incluye alguno de esos hitos o comercios.
+-- Solo mientras la incidencia está activa. Devuelve el correo del visitante para avisarle.
+CREATE OR REPLACE FUNCTION fn_credenciales_afectadas(p_num_reporte INTEGER)
+RETURNS TABLE (
+    cod_verificacion      VARCHAR,
+    fecha_hora_programada TIMESTAMP,
+    tipo_documento        VARCHAR,
+    num_documento         VARCHAR,
+    visitante             TEXT,
+    correo                VARCHAR,
+    reserva               TEXT
+) AS $$
+    WITH inc AS (
+        SELECT i.*,
+               fn_fecha_limite_incidencia(i.num_reporte, i.fecha_estimada_resolucion) AS fecha_limite
+        FROM incidencia i
+        WHERE i.num_reporte = p_num_reporte
+          AND i.estado = 'activo'
+    ),
+    hitos AS (      -- hitos afectados
+        SELECT estado_hito AS e, municipio_hito AS m, parroquia_hito AS p, nombre_hito AS h
+        FROM inc WHERE nombre_hito IS NOT NULL
+        UNION
+        SELECT a.nombre_estado, a.nombre_municipio, a.nombre_parroquia, a.nombre_hito
+        FROM inc JOIN accede_por a ON (a.cod_via, a.num_tramo) = (inc.cod_via, inc.num_tramo)
+    ),
+    comercios AS (  -- comercios ubicados en el tramo afectado
+        SELECT c.rif
+        FROM inc JOIN comercio c ON (c.cod_via, c.num_tramo) = (inc.cod_via, inc.num_tramo)
+    )
+    SELECT c.cod_verificacion,
+           c.fecha_hora_programada,
+           v.tipo_documento,
+           v.num_documento,
+           v.nombres || ' ' || v.apellidos,
+           v.correo,
+           CASE
+               WHEN c.nombre_hito IS NOT NULL THEN 'Hito: ' || c.nombre_hito
+               WHEN c.rif_servicio IS NOT NULL THEN 'Servicio: ' || co.razon_social
+               ELSE 'Experiencia: ' || c.titulo_exp
+           END
+    FROM credencial c
+    CROSS JOIN inc
+    JOIN visitante v ON (v.tipo_documento, v.num_documento) = (c.tipo_doc_adq, c.num_doc_adq)
+    LEFT JOIN comercio co ON co.rif = c.rif_servicio
+    WHERE c.estado = 'emitido'
+      AND c.fecha_hora_programada >= inc.fecha_hora_deteccion
+      AND c.fecha_hora_programada <  inc.fecha_limite + 1   -- hasta el final del día límite
+      AND (
+           (c.estado_hito, c.municipio_hito, c.parroquia_hito, c.nombre_hito) IN (SELECT e, m, p, h FROM hitos)
+        OR c.rif_servicio IN (SELECT rif FROM comercios)
+        OR EXISTS (SELECT 1 FROM incluye_hito ih
+                   WHERE (ih.titulo, ih.fecha_activacion) = (c.titulo_exp, c.fecha_act_exp)
+                     AND (ih.nombre_estado, ih.nombre_municipio, ih.nombre_parroquia, ih.nombre_hito)
+                         IN (SELECT e, m, p, h FROM hitos))
+        OR EXISTS (SELECT 1 FROM incluye_servicio iserv
+                   WHERE (iserv.titulo, iserv.fecha_activacion) = (c.titulo_exp, c.fecha_act_exp)
+                     AND iserv.rif_comercio IN (SELECT rif FROM comercios))
+      )
+    ORDER BY c.fecha_hora_programada, c.cod_verificacion;
+$$ LANGUAGE sql STABLE;
+
+-- FVA-02. Accesos alternos: si la incidencia afecta un tramo, los otros tramos habilitados
+-- (y sin incidencias activas) que dan acceso a los mismos hitos. Para un hito no hay alternos.
+CREATE OR REPLACE FUNCTION fn_tramos_alternos(p_num_reporte INTEGER)
+RETURNS TABLE (
+    nombre_hito VARCHAR,
+    cod_via     INTEGER,
+    nombre_via  VARCHAR,
+    num_tramo   INTEGER
+) AS $$
+    SELECT DISTINCT a2.nombre_hito, a2.cod_via, v.nombre, a2.num_tramo
+    FROM incidencia i
+    JOIN accede_por a  ON (a.cod_via, a.num_tramo) = (i.cod_via, i.num_tramo)
+    JOIN accede_por a2 ON (a2.nombre_estado, a2.nombre_municipio, a2.nombre_parroquia, a2.nombre_hito)
+                        = (a.nombre_estado, a.nombre_municipio, a.nombre_parroquia, a.nombre_hito)
+                      AND (a2.cod_via, a2.num_tramo) <> (i.cod_via, i.num_tramo)
+    JOIN tramo t ON (t.cod_via, t.num_tramo) = (a2.cod_via, a2.num_tramo)
+    JOIN via   v ON v.cod_via = a2.cod_via
+    WHERE i.num_reporte = p_num_reporte
+      AND t.estado = 'habilitado'
+      AND NOT EXISTS (SELECT 1 FROM incidencia o
+                      WHERE (o.cod_via, o.num_tramo) = (a2.cod_via, a2.num_tramo)
+                        AND o.estado = 'activo')
+    ORDER BY 1, 2, 4;
+$$ LANGUAGE sql STABLE;
