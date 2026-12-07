@@ -1170,3 +1170,393 @@ BEGIN
       AND (p_duracion_max IS NULL OR r.duracion_estimada <= p_duracion_max);
 END;
 $$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- Paso 11: Desempeño y contrataciones del guía (REP-04, pantalla G-02)
+-- =============================================
+-- Devuelve en un solo JSON el reporte mensual de un guía:
+--   * encabezado: nombres, apellidos, RTN, licencia, zona, tarifa horaria e idiomas
+--   * indicadores del mes: experiencias dirigidas, grupos, turistas guiados,
+--     credenciales validadas por el guía e ingreso estimado
+--   * una fila por experiencia que dirige y que tuvo grupos en el mes
+--   * idiomas más demandados (idioma nativo del visitante que compró, por turistas)
+--   * rutas a las que está adscrito, con la calificación promedio de cada una
+--   * los meses con actividad, para el filtro de la pantalla
+-- Definiciones:
+--   * Grupo: credenciales no canceladas de una experiencia con la misma fecha y hora
+--     programada (las vencidas cuentan: el cupo se reservó). Se cuenta en el mes de su
+--     fecha programada.
+--   * Turistas: suma de los beneficiarios de esas credenciales.
+--   * Ingreso estimado = grupos × duración estimada de la ruta (en horas) × tarifa horaria.
+--   * Credenciales validadas: canjeadas en el mes en las que el guía es el validador
+--     (de hito o de experiencia).
+--   * Calificación de una ruta: promedio de las evaluaciones de recorridos completados
+--     de esa ruta (de todos los meses).
+-- p_mes: cualquier día del mes; NULL = el mes actual (hora de Venezuela).
+-- Si el guía no existe, devuelve NULL (la app responde 404).
+--
+-- SECURITY DEFINER (08, sección 4): lee credencial, visitante y recorrido, que el guía
+-- no puede leer completos. Solo devuelve totales: ningún documento ni nombre de visitante.
+CREATE OR REPLACE FUNCTION fn_reporte_desempeno_guia(
+    p_rtn       VARCHAR,
+    p_licencia  VARCHAR,
+    p_mes       DATE DEFAULT NULL
+)
+RETURNS JSONB AS $$
+DECLARE
+    v_guia     guia%ROWTYPE;
+    v_desde    TIMESTAMP;
+    v_hasta    TIMESTAMP;
+    v_reporte  JSONB;
+BEGIN
+    SELECT * INTO v_guia
+    FROM guia
+    WHERE (num_rtn, cod_licencia) = (p_rtn, p_licencia);
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    v_desde := date_trunc('month',
+                   COALESCE(p_mes, (now() AT TIME ZONE 'America/Caracas')::DATE))::TIMESTAMP;
+    v_hasta := v_desde + INTERVAL '1 month';
+
+    WITH cred AS (
+        -- Credenciales no canceladas de las experiencias del guía, programadas en el mes
+        SELECT c.titulo_exp, c.fecha_act_exp, c.fecha_hora_programada,
+               c.cantidad_beneficiarios, c.tipo_doc_adq, c.num_doc_adq
+        FROM credencial c
+        JOIN experiencia e
+          ON (e.titulo, e.fecha_activacion) = (c.titulo_exp, c.fecha_act_exp)
+        WHERE (e.num_rtn_guia, e.cod_licencia_guia) = (p_rtn, p_licencia)
+          AND c.estado <> 'cancelado'
+          AND c.fecha_hora_programada >= v_desde
+          AND c.fecha_hora_programada <  v_hasta
+    ),
+    por_experiencia AS (
+        SELECT e.titulo, e.fecha_activacion,
+               e.estado_ruta, e.municipio_ruta, e.nombre_ruta,
+               r.duracion_estimada,
+               count(DISTINCT c.fecha_hora_programada)::INTEGER AS grupos,
+               sum(c.cantidad_beneficiarios)::INTEGER           AS turistas
+        FROM cred c
+        JOIN experiencia e
+          ON (e.titulo, e.fecha_activacion) = (c.titulo_exp, c.fecha_act_exp)
+        JOIN ruta r
+          ON (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)
+           = (e.estado_ruta, e.municipio_ruta, e.nombre_ruta)
+        GROUP BY e.titulo, e.fecha_activacion, e.estado_ruta, e.municipio_ruta, e.nombre_ruta,
+                 r.duracion_estimada
+    ),
+    filas AS (
+        SELECT pe.*,
+               round(pe.duracion_estimada / 60.0, 2)                                  AS duracion_horas,
+               round(pe.grupos * (pe.duracion_estimada / 60.0) * v_guia.tarifa_horaria, 2) AS ingreso,
+               ev.total        AS total_evaluaciones,
+               ev.calificacion AS calificacion
+        FROM por_experiencia pe
+        LEFT JOIN LATERAL (
+            SELECT count(*)::INTEGER AS total, round(avg(e.calificacion), 2) AS calificacion
+            FROM recorrido rc
+            JOIN evaluacion e
+              ON (e.tipo_doc_rec, e.num_doc_rec, e.fecha_hora_ini_rec)
+               = (rc.tipo_documento, rc.num_documento, rc.fecha_hora_inicio)
+            WHERE (rc.nombre_estado, rc.nombre_municipio, rc.nombre_ruta)
+                = (pe.estado_ruta, pe.municipio_ruta, pe.nombre_ruta)
+              AND rc.fecha_hora_fin IS NOT NULL
+        ) ev ON TRUE
+    )
+    SELECT jsonb_build_object(
+        'guia', jsonb_build_object(
+            'num_rtn',        v_guia.num_rtn,
+            'cod_licencia',   v_guia.cod_licencia,
+            'nombres',        v_guia.nombres,
+            'apellidos',      v_guia.apellidos,
+            'zona',           v_guia.zona,
+            'tarifa_horaria', v_guia.tarifa_horaria,
+            'idiomas',        COALESCE((
+                SELECT jsonb_agg(ig.idioma ORDER BY ig.idioma)
+                FROM idioma_guia ig
+                WHERE (ig.num_rtn, ig.cod_licencia) = (p_rtn, p_licencia)), '[]'::JSONB)),
+        'mes', to_char(v_desde, 'YYYY-MM'),
+        'indicadores', jsonb_build_object(
+            'experiencias',      (SELECT count(*) FROM filas),
+            'grupos',            COALESCE((SELECT sum(grupos) FROM filas), 0),
+            'turistas',          COALESCE((SELECT sum(turistas) FROM filas), 0),
+            'credenciales_validadas', (
+                SELECT count(*)
+                FROM credencial c
+                WHERE (c.rtn_validador, c.licencia_validador) = (p_rtn, p_licencia)
+                  AND c.estado = 'canjeado'
+                  AND c.fecha_hora_canje >= v_desde
+                  AND c.fecha_hora_canje <  v_hasta),
+            'ingreso_estimado',  COALESCE((SELECT sum(ingreso) FROM filas), 0)),
+        'experiencias', COALESCE((
+            SELECT jsonb_agg(jsonb_build_object(
+                       'titulo',             f.titulo,
+                       'fecha_activacion',   to_char(f.fecha_activacion, 'YYYY-MM-DD'),
+                       'nombre_estado',      f.estado_ruta,
+                       'nombre_municipio',   f.municipio_ruta,
+                       'nombre_ruta',        f.nombre_ruta,
+                       'duracion_horas',     f.duracion_horas,
+                       'grupos',             f.grupos,
+                       'turistas',           f.turistas,
+                       'total_evaluaciones', f.total_evaluaciones,
+                       'calificacion',       f.calificacion,
+                       'ingreso',            f.ingreso)
+                   ORDER BY f.ingreso DESC, f.titulo)
+            FROM filas f), '[]'::JSONB),
+        'idiomas', COALESCE((
+            SELECT jsonb_agg(jsonb_build_object('idioma', x.idioma, 'turistas', x.turistas)
+                             ORDER BY x.turistas DESC, x.idioma)
+            FROM (SELECT v.idioma, sum(c.cantidad_beneficiarios)::INTEGER AS turistas
+                  FROM cred c
+                  JOIN visitante v
+                    ON (v.tipo_documento, v.num_documento) = (c.tipo_doc_adq, c.num_doc_adq)
+                  GROUP BY v.idioma) x), '[]'::JSONB),
+        'rutas_adscritas', COALESCE((
+            SELECT jsonb_agg(jsonb_build_object(
+                       'nombre_estado',      a.nombre_estado,
+                       'nombre_municipio',   a.nombre_municipio,
+                       'nombre_ruta',        a.nombre_ruta,
+                       'total_evaluaciones', ev.total,
+                       'calificacion',       ev.calificacion)
+                   ORDER BY a.nombre_ruta, a.nombre_estado, a.nombre_municipio)
+            FROM adscrito a
+            LEFT JOIN LATERAL (
+                SELECT count(*)::INTEGER AS total, round(avg(e.calificacion), 2) AS calificacion
+                FROM recorrido rc
+                JOIN evaluacion e
+                  ON (e.tipo_doc_rec, e.num_doc_rec, e.fecha_hora_ini_rec)
+                   = (rc.tipo_documento, rc.num_documento, rc.fecha_hora_inicio)
+                WHERE (rc.nombre_estado, rc.nombre_municipio, rc.nombre_ruta)
+                    = (a.nombre_estado, a.nombre_municipio, a.nombre_ruta)
+                  AND rc.fecha_hora_fin IS NOT NULL
+            ) ev ON TRUE
+            WHERE (a.num_rtn, a.cod_licencia) = (p_rtn, p_licencia)), '[]'::JSONB),
+        -- Meses con actividad (grupos o credenciales validadas), del más reciente al más antiguo
+        'meses', COALESCE((
+            SELECT jsonb_agg(m.mes ORDER BY m.mes DESC)
+            FROM (SELECT DISTINCT to_char(c.fecha_hora_programada, 'YYYY-MM') AS mes
+                  FROM credencial c
+                  JOIN experiencia e
+                    ON (e.titulo, e.fecha_activacion) = (c.titulo_exp, c.fecha_act_exp)
+                  WHERE (e.num_rtn_guia, e.cod_licencia_guia) = (p_rtn, p_licencia)
+                    AND c.estado <> 'cancelado'
+                  UNION
+                  SELECT to_char(c.fecha_hora_canje, 'YYYY-MM')
+                  FROM credencial c
+                  WHERE (c.rtn_validador, c.licencia_validador) = (p_rtn, p_licencia)
+                    AND c.estado = 'canjeado') m), '[]'::JSONB)
+    )
+    INTO v_reporte;
+
+    RETURN v_reporte;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- Paso 12: Hoja de ruta personalizada (REP-05, pantalla V-12)
+-- =============================================
+-- Devuelve en un solo JSON la hoja de ruta de un visitante para una ruta:
+--   * datos del visitante (con sus necesidades de accesibilidad y su contacto de emergencia)
+--   * datos de la ruta: fija o dinámica, origen, duración, mejor hora de inicio, dificultad,
+--     categorías y, si es dinámica, las preferencias de transporte
+--   * los pasos 1..N: hitos (estado operativo, libre acceso, incidencias abiertas) y paradas
+--     de transbordo (modalidad, tarifa, horario, accesibilidad y disponibilidad)
+--   * guías adscritos a la ruta y, si el visitante compró una experiencia que transcurre en
+--     ella, el guía de esa experiencia
+--   * credenciales del visitante para esta ruta: las que reservan un hito de la ruta o una
+--     experiencia que transcurre en ella (las canceladas no se incluyen)
+-- Si la ruta no existe, devuelve NULL (la app responde 404). Una ruta dinámica solo la
+-- puede usar el visitante que la creó.
+--
+-- SECURITY DEFINER (08, sección 4): lee incidencia, credencial y los datos del visitante.
+-- La app solo la llama con el documento del visitante que inició sesión.
+CREATE OR REPLACE FUNCTION fn_hoja_de_ruta(
+    p_tipo_doc   VARCHAR,
+    p_num_doc    VARCHAR,
+    p_estado     VARCHAR,
+    p_municipio  VARCHAR,
+    p_ruta       VARCHAR
+)
+RETURNS JSONB AS $$
+DECLARE
+    v_visitante  visitante%ROWTYPE;
+    v_ruta       ruta%ROWTYPE;
+    v_tipo       TEXT;
+    v_hoja       JSONB;
+BEGIN
+    SELECT * INTO v_visitante
+    FROM visitante
+    WHERE (tipo_documento, num_documento) = (p_tipo_doc, p_num_doc);
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'El visitante % % no existe.', p_tipo_doc, p_num_doc;
+    END IF;
+
+    SELECT * INTO v_ruta
+    FROM ruta
+    WHERE (nombre_estado, nombre_municipio, nombre_ruta) = (p_estado, p_municipio, p_ruta);
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM fija f
+               WHERE (f.nombre_estado, f.nombre_municipio, f.nombre_ruta)
+                   = (p_estado, p_municipio, p_ruta)) THEN
+        v_tipo := 'fija';
+    ELSE
+        v_tipo := 'dinámica';
+        IF NOT EXISTS (SELECT 1 FROM dinamica d
+                       WHERE (d.nombre_estado, d.nombre_municipio, d.nombre_ruta)
+                           = (p_estado, p_municipio, p_ruta)
+                         AND (d.tipo_doc_creador, d.num_doc_creador) = (p_tipo_doc, p_num_doc)) THEN
+            RAISE EXCEPTION 'La ruta dinámica "%" la creó otro visitante: solo puedes sacar la hoja de ruta de las rutas fijas y de tus rutas dinámicas.', p_ruta;
+        END IF;
+    END IF;
+
+    v_hoja := jsonb_build_object(
+        'emitida', to_char((now() AT TIME ZONE 'America/Caracas'), 'YYYY-MM-DD HH24:MI'),
+        'visitante', jsonb_build_object(
+            'tipo_documento', v_visitante.tipo_documento,
+            'num_documento',  v_visitante.num_documento,
+            'nombres',        v_visitante.nombres,
+            'apellidos',      v_visitante.apellidos,
+            'pais_origen',    v_visitante.pais_origen,
+            'idioma',         v_visitante.idioma,
+            'telefono_em',    v_visitante.telefono_em,
+            'grupo_sang',     v_visitante.grupo_sang,
+            'accesibilidad',  COALESCE((
+                SELECT jsonb_agg(jsonb_build_object('tipo', a.tipo, 'especificacion', a.especificacion)
+                                 ORDER BY a.tipo, a.especificacion)
+                FROM accesibilidad_visitante a
+                WHERE (a.tipo_documento, a.num_documento) = (p_tipo_doc, p_num_doc)), '[]'::JSONB)),
+        'ruta', jsonb_build_object(
+            'nombre_estado',     v_ruta.nombre_estado,
+            'nombre_municipio',  v_ruta.nombre_municipio,
+            'nombre_ruta',       v_ruta.nombre_ruta,
+            'tipo',              v_tipo,
+            'duracion_estimada', v_ruta.duracion_estimada,
+            'mejor_hora_inicio', to_char(v_ruta.mejor_hora_inicio, 'HH24:MI'),
+            'nivel_dificultad',  v_ruta.nivel_dificultad,
+            'categorias',        COALESCE((
+                SELECT jsonb_agg(cr.nombre_categoria ORDER BY cr.nombre_categoria)
+                FROM clasifica_ruta cr
+                WHERE (cr.nombre_estado, cr.nombre_municipio, cr.nombre_ruta)
+                    = (p_estado, p_municipio, p_ruta)), '[]'::JSONB),
+            'preferencias',      COALESCE((
+                SELECT jsonb_agg(pt.preferencia_transporte ORDER BY pt.preferencia_transporte)
+                FROM preferencia_transporte_dinamica pt
+                WHERE (pt.nombre_estado, pt.nombre_municipio, pt.nombre_ruta)
+                    = (p_estado, p_municipio, p_ruta)), '[]'::JSONB))
+    );
+
+    -- Pasos 1..N: cada uno es un hito o una parada de transbordo (R79)
+    v_hoja := v_hoja || jsonb_build_object('pasos', COALESCE((
+        SELECT jsonb_agg(
+                   CASE WHEN p.nombre_hito IS NOT NULL THEN
+                       jsonb_build_object(
+                           'orden',            p.orden,
+                           'tipo',             'hito',
+                           'nombre',           p.nombre_hito,
+                           'nombre_estado',    p.estado_hito,
+                           'nombre_municipio', p.municipio_hito,
+                           'nombre_parroquia', p.parroquia_hito,
+                           'estado_operativo', h.estado_operativo,
+                           'libre_acceso',     h.libre_acceso,
+                           'incidencias_abiertas', (
+                               SELECT count(*)
+                               FROM incidencia i
+                               WHERE (i.estado_hito, i.municipio_hito, i.parroquia_hito, i.nombre_hito)
+                                   = (p.estado_hito, p.municipio_hito, p.parroquia_hito, p.nombre_hito)
+                                 AND i.estado <> 'resuelto'))
+                   ELSE
+                       jsonb_build_object(
+                           'orden',                 p.orden,
+                           'tipo',                  'parada',
+                           'cod_terminal',          pa.cod_terminal,
+                           'nombre',                pa.nombre,
+                           'modalidad',             pa.modalidad,
+                           'tarifa_basica',         pa.tarifa_basica,
+                           'horario',               to_char(pa.hora_apertura, 'HH24:MI') || ' – '
+                                                    || to_char(pa.hora_cierre, 'HH24:MI'),
+                           'nivel_accesibilidad',   pa.nivel_accesibilidad,
+                           'estado_disponibilidad', pa.estado_disponibilidad)
+                   END
+                   ORDER BY p.orden)
+        FROM paso_ruta p
+        LEFT JOIN hito h
+               ON (h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre_hito)
+                = (p.estado_hito, p.municipio_hito, p.parroquia_hito, p.nombre_hito)
+        LEFT JOIN parada pa ON pa.cod_terminal = p.cod_parada
+        WHERE (p.nombre_estado, p.nombre_municipio, p.nombre_ruta)
+            = (p_estado, p_municipio, p_ruta)), '[]'::JSONB));
+
+    -- Guías adscritos a la ruta, con sus idiomas
+    v_hoja := v_hoja || jsonb_build_object('guias_adscritos', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'nombres',   g.nombres,
+                   'apellidos', g.apellidos,
+                   'idiomas',   (SELECT string_agg(ig.idioma, ', ' ORDER BY ig.idioma)
+                                 FROM idioma_guia ig
+                                 WHERE (ig.num_rtn, ig.cod_licencia) = (g.num_rtn, g.cod_licencia)))
+               ORDER BY g.apellidos, g.nombres)
+        FROM adscrito a
+        JOIN guia g ON (g.num_rtn, g.cod_licencia) = (a.num_rtn, a.cod_licencia)
+        WHERE (a.nombre_estado, a.nombre_municipio, a.nombre_ruta)
+            = (p_estado, p_municipio, p_ruta)), '[]'::JSONB));
+
+    -- Guía de tu experiencia: guías de las experiencias de esta ruta que el visitante compró
+    v_hoja := v_hoja || jsonb_build_object('guias_experiencia', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'nombres',    x.nombres,
+                   'apellidos',  x.apellidos,
+                   'experiencia', x.titulo)
+               ORDER BY x.titulo)
+        FROM (SELECT DISTINCT g.nombres, g.apellidos, e.titulo
+              FROM credencial c
+              JOIN experiencia e
+                ON (e.titulo, e.fecha_activacion) = (c.titulo_exp, c.fecha_act_exp)
+              JOIN guia g
+                ON (g.num_rtn, g.cod_licencia) = (e.num_rtn_guia, e.cod_licencia_guia)
+              WHERE (c.tipo_doc_adq, c.num_doc_adq) = (p_tipo_doc, p_num_doc)
+                AND c.estado <> 'cancelado'
+                AND (e.estado_ruta, e.municipio_ruta, e.nombre_ruta)
+                  = (p_estado, p_municipio, p_ruta)) x), '[]'::JSONB));
+
+    -- Credenciales emitidas para esta ruta (hito de la ruta o experiencia que transcurre en ella)
+    v_hoja := v_hoja || jsonb_build_object('credenciales', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'cod_verificacion',       c.cod_verificacion,
+                   'tipo',                   CASE WHEN c.nombre_hito IS NOT NULL THEN 'hito'
+                                                  ELSE 'experiencia' END,
+                   'reserva',                COALESCE(c.nombre_hito, c.titulo_exp),
+                   'fecha_hora_programada',  to_char(c.fecha_hora_programada, 'YYYY-MM-DD HH24:MI'),
+                   'cantidad_beneficiarios', c.cantidad_beneficiarios,
+                   'monto_abonado',          c.monto_abonado,
+                   'estado',                 c.estado,
+                   'validador',              COALESCE(co.razon_social, g.nombres || ' ' || g.apellidos))
+               ORDER BY c.fecha_hora_programada, c.cod_verificacion)
+        FROM credencial c
+        LEFT JOIN experiencia e
+               ON (e.titulo, e.fecha_activacion) = (c.titulo_exp, c.fecha_act_exp)
+        LEFT JOIN comercio co ON co.rif = c.rif_validador
+        LEFT JOIN guia g
+               ON (g.num_rtn, g.cod_licencia) = (c.rtn_validador, c.licencia_validador)
+        WHERE (c.tipo_doc_adq, c.num_doc_adq) = (p_tipo_doc, p_num_doc)
+          AND c.estado <> 'cancelado'
+          AND ((c.nombre_hito IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM paso_ruta p
+                    WHERE (p.nombre_estado, p.nombre_municipio, p.nombre_ruta)
+                        = (p_estado, p_municipio, p_ruta)
+                      AND (p.estado_hito, p.municipio_hito, p.parroquia_hito, p.nombre_hito)
+                        = (c.estado_hito, c.municipio_hito, c.parroquia_hito, c.nombre_hito)))
+               OR (e.titulo IS NOT NULL
+                   AND (e.estado_ruta, e.municipio_ruta, e.nombre_ruta)
+                     = (p_estado, p_municipio, p_ruta)))), '[]'::JSONB));
+
+    RETURN v_hoja;
+END;
+$$ LANGUAGE plpgsql STABLE;

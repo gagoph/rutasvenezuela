@@ -127,6 +127,14 @@ ALTER FUNCTION fn_ficha_hito(VARCHAR, VARCHAR, VARCHAR, VARCHAR)
 ALTER FUNCTION fn_rutas_por_region(VARCHAR, VARCHAR, VARCHAR, VARCHAR, SMALLINT, INTEGER)
     SECURITY DEFINER SET search_path = rutas, extensions;
 
+-- Reportes de Héctor (REP-04 y REP-05, 07 pasos 11 y 12): leen credencial, visitante,
+-- recorrido e incidencia. El de desempeño solo devuelve totales; la hoja de ruta devuelve
+-- los datos del propio visitante (la app la llama con el documento de la sesión).
+ALTER FUNCTION fn_reporte_desempeno_guia(VARCHAR, VARCHAR, DATE)
+    SECURITY DEFINER SET search_path = rutas, extensions;
+ALTER FUNCTION fn_hoja_de_ruta(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR)
+    SECURITY DEFINER SET search_path = rutas, extensions;
+
 -- ---------------------------------------------
 -- 5. Privilegios sobre los objetos de Héctor (Bloque 1)
 -- ---------------------------------------------
@@ -192,6 +200,12 @@ GRANT EXECUTE ON FUNCTION fn_credenciales_afectadas(INTEGER) TO rol_institucion;
 GRANT EXECUTE ON FUNCTION fn_ficha_hito(VARCHAR, VARCHAR, VARCHAR, VARCHAR),
                           fn_rutas_por_region(VARCHAR, VARCHAR, VARCHAR, VARCHAR, SMALLINT, INTEGER)
     TO rol_consulta, rol_admin;
+
+-- Reportes: el desempeño (REP-04) lo ve el guía (el suyo) y el administrador (cualquier guía);
+-- la hoja de ruta (REP-05) solo el visitante (rol_admin ejecuta todo por la sección 6, pero la
+-- app no le muestra la hoja: son datos personales). No son para rol_consulta (se revocan en la 7).
+GRANT EXECUTE ON FUNCTION fn_reporte_desempeno_guia(VARCHAR, VARCHAR, DATE) TO rol_guia, rol_admin;
+GRANT EXECUTE ON FUNCTION fn_hoja_de_ruta(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR) TO rol_visitante;
 
 -- ---------------------------------------------
 -- 6. Administrador: todo el esquema, menos LEER las contraseñas
@@ -274,5 +288,7 @@ REVOKE EXECUTE ON PROCEDURE sp_confirmar_incidencia(INTEGER, VARCHAR, VARCHAR, D
                             sp_registrar_prorroga(INTEGER, DATE, TEXT),
                             sp_cerrar_incidencia(INTEGER, VARCHAR) FROM rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_credenciales_afectadas(INTEGER) FROM rol_consulta;
+REVOKE EXECUTE ON FUNCTION fn_reporte_desempeno_guia(VARCHAR, VARCHAR, DATE) FROM rol_consulta;
+REVOKE EXECUTE ON FUNCTION fn_hoja_de_ruta(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR) FROM rol_consulta;
 
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA rutas TO rol_anonimo, rol_consulta;
