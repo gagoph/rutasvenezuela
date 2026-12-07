@@ -869,3 +869,304 @@ CREATE TRIGGER trg_recorrido_no_futuro
 CREATE TRIGGER trg_visita_no_futuro
     BEFORE INSERT OR UPDATE OF fecha_hora ON visita
     FOR EACH ROW EXECUTE FUNCTION fn_trg_recorrido_visita_no_futuro();
+
+-- =============================================
+-- Paso 9: Ficha integral de hito (CON-01, pantalla V-03)
+-- =============================================
+-- Devuelve en un solo JSON todo lo que la ficha muestra de un hito:
+--   * datos del hito: territorio, estado operativo, ubicación y altura en la estructura
+--   * categorías (R: todo hito tiene al menos una)
+--   * horario de visita por día de la semana, o "libre acceso" (nunca ambos, R6)
+--   * próximos eventos (los que todavía no terminan, hora de Venezuela)
+--   * paradas de transporte cercanas (cercana_a) y accesos a la red de vías (accede_por)
+--   * incidencias activas o preliminares que afectan al hito
+--   * rutas que pasan por el hito, separadas en fijas y dinámicas, con el número de paso
+--   * evaluaciones verificadas del hito (de visitas registradas): promedios, distribución
+--     de 1 a 5 y las reseñas
+-- Si el hito no existe, devuelve NULL (la app responde 404).
+--
+-- Privacidad: las evaluaciones se leen a través de visita y visitante, que son datos
+-- personales que rol_consulta no puede leer. Por eso la función es SECURITY DEFINER
+-- (08, sección 4) y de cada reseña solo devuelve el nombre de pila y la inicial del
+-- apellido, nunca el documento ni la fecha exacta de la visita.
+CREATE OR REPLACE FUNCTION fn_ficha_hito(
+    p_estado     VARCHAR,
+    p_municipio  VARCHAR,
+    p_parroquia  VARCHAR,
+    p_hito       VARCHAR
+)
+RETURNS JSONB AS $$
+DECLARE
+    v_ahora   TIMESTAMP := (now() AT TIME ZONE 'America/Caracas')::TIMESTAMP(0);
+    v_hito    hito%ROWTYPE;
+    v_ficha   JSONB;
+BEGIN
+    SELECT * INTO v_hito
+    FROM hito
+    WHERE (nombre_estado, nombre_municipio, nombre_parroquia, nombre_hito)
+        = (p_estado, p_municipio, p_parroquia, p_hito);
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    v_ficha := jsonb_build_object(
+        'nombre_estado',        v_hito.nombre_estado,
+        'nombre_municipio',     v_hito.nombre_municipio,
+        'nombre_parroquia',     v_hito.nombre_parroquia,
+        'nombre_hito',          v_hito.nombre_hito,
+        'estado_operativo',     v_hito.estado_operativo,
+        'libre_acceso',         v_hito.libre_acceso,
+        'latitud',              v_hito.latitud,
+        'longitud',             v_hito.longitud,
+        'elevacion',            v_hito.elevacion,
+        'altura_en_estructura', v_hito.altura_en_estructura
+    );
+
+    -- Categorías
+    v_ficha := v_ficha || jsonb_build_object('categorias', COALESCE((
+        SELECT jsonb_agg(c.nombre_categoria ORDER BY c.nombre_categoria)
+        FROM clasifica c
+        WHERE (c.nombre_estado, c.nombre_municipio, c.nombre_parroquia, c.nombre_hito)
+            = (p_estado, p_municipio, p_parroquia, p_hito)), '[]'::JSONB));
+
+    -- Horario de visita, de lunes a domingo (vacío si es de libre acceso, R6)
+    v_ficha := v_ficha || jsonb_build_object('horario', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'dia_semana',    h.dia_semana,
+                   'hora_apertura', to_char(h.hora_apertura, 'HH24:MI'),
+                   'hora_cierre',   to_char(h.hora_cierre, 'HH24:MI'))
+               ORDER BY array_position(ARRAY['lunes', 'martes', 'miércoles', 'jueves', 'viernes',
+                                             'sábado', 'domingo']::VARCHAR[], h.dia_semana),
+                        h.hora_apertura)
+        FROM horario_hito h
+        WHERE (h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre_hito)
+            = (p_estado, p_municipio, p_parroquia, p_hito)), '[]'::JSONB));
+
+    -- Próximos eventos: los que todavía no han terminado (incluye los que están en curso)
+    v_ficha := v_ficha || jsonb_build_object('eventos', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'nombre_evento', e.nombre_evento,
+                   'inicio',        to_char(e.fecha_hora_inicio, 'YYYY-MM-DD HH24:MI'),
+                   'fin',           to_char(e.fecha_hora_fin, 'YYYY-MM-DD HH24:MI'),
+                   'en_curso',      e.fecha_hora_inicio <= v_ahora,
+                   'descripcion',   e.descripcion)
+               ORDER BY e.fecha_hora_inicio)
+        FROM evento e
+        WHERE (e.nombre_estado, e.nombre_municipio, e.nombre_parroquia, e.nombre_hito)
+            = (p_estado, p_municipio, p_parroquia, p_hito)
+          AND e.fecha_hora_fin >= v_ahora), '[]'::JSONB));
+
+    -- Paradas de transporte cercanas
+    v_ficha := v_ficha || jsonb_build_object('paradas', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'cod_terminal',          p.cod_terminal,
+                   'nombre',                p.nombre,
+                   'modalidad',             p.modalidad,
+                   'tarifa_basica',         p.tarifa_basica,
+                   'nivel_accesibilidad',   p.nivel_accesibilidad,
+                   'estado_disponibilidad', p.estado_disponibilidad,
+                   'horario',               to_char(p.hora_apertura, 'HH24:MI') || ' – '
+                                            || to_char(p.hora_cierre, 'HH24:MI'))
+               ORDER BY p.nombre)
+        FROM cercana_a ca
+        JOIN parada p ON p.cod_terminal = ca.cod_terminal
+        WHERE (ca.nombre_estado, ca.nombre_municipio, ca.nombre_parroquia, ca.nombre_hito)
+            = (p_estado, p_municipio, p_parroquia, p_hito)), '[]'::JSONB));
+
+    -- Accesos a la red de vías (por qué tramo se llega al hito)
+    v_ficha := v_ficha || jsonb_build_object('accesos', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'cod_via',          a.cod_via,
+                   'nombre_via',       COALESCE(v.nombre, v.tipo_via || ' ' || v.cod_via),
+                   'num_tramo',        a.num_tramo,
+                   'distancia_inicio', a.distancia_inicio,
+                   'estado_tramo',     t.estado)
+               ORDER BY a.cod_via, a.num_tramo)
+        FROM accede_por a
+        JOIN tramo t ON (t.cod_via, t.num_tramo) = (a.cod_via, a.num_tramo)
+        JOIN via v   ON v.cod_via = a.cod_via
+        WHERE (a.nombre_estado, a.nombre_municipio, a.nombre_parroquia, a.nombre_hito)
+            = (p_estado, p_municipio, p_parroquia, p_hito)), '[]'::JSONB));
+
+    -- Incidencias que siguen abiertas en el hito (las resueltas no se muestran)
+    v_ficha := v_ficha || jsonb_build_object('incidencias', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'num_reporte',               i.num_reporte,
+                   'estado',                    i.estado,
+                   'severidad',                 i.severidad,
+                   'fecha_deteccion',           to_char(i.fecha_hora_deteccion, 'YYYY-MM-DD'),
+                   'fecha_estimada_resolucion', to_char(fn_fecha_limite_incidencia(
+                                                    i.num_reporte, i.fecha_estimada_resolucion),
+                                                    'YYYY-MM-DD'),
+                   'narrativa',                 i.narrativa)
+               ORDER BY CASE i.severidad WHEN 'crítico' THEN 1 WHEN 'medio' THEN 2 ELSE 3 END,
+                        i.fecha_hora_deteccion DESC)
+        FROM incidencia i
+        WHERE (i.estado_hito, i.municipio_hito, i.parroquia_hito, i.nombre_hito)
+            = (p_estado, p_municipio, p_parroquia, p_hito)
+          AND i.estado <> 'resuelto'), '[]'::JSONB));
+
+    -- Rutas que incluyen el hito, con el número de paso (puede aparecer en varios pasos
+    -- de la misma ruta si es un circuito)
+    v_ficha := v_ficha || jsonb_build_object('rutas', COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'nombre_estado',    x.nombre_estado,
+                   'nombre_municipio', x.nombre_municipio,
+                   'nombre_ruta',      x.nombre_ruta,
+                   'tipo',             x.tipo,
+                   'pasos',            x.pasos,
+                   'total_pasos',      x.total_pasos)
+               ORDER BY x.tipo DESC, x.nombre_ruta, x.nombre_estado, x.nombre_municipio)
+        FROM (
+            SELECT pr.nombre_estado, pr.nombre_municipio, pr.nombre_ruta,
+                   CASE WHEN f.nombre_ruta IS NOT NULL THEN 'fija' ELSE 'dinámica' END AS tipo,
+                   jsonb_agg(pr.orden ORDER BY pr.orden) AS pasos,
+                   (SELECT max(p2.orden) FROM paso_ruta p2
+                    WHERE (p2.nombre_estado, p2.nombre_municipio, p2.nombre_ruta)
+                        = (pr.nombre_estado, pr.nombre_municipio, pr.nombre_ruta)) AS total_pasos
+            FROM paso_ruta pr
+            LEFT JOIN fija f
+                   ON (f.nombre_estado, f.nombre_municipio, f.nombre_ruta)
+                    = (pr.nombre_estado, pr.nombre_municipio, pr.nombre_ruta)
+            WHERE (pr.estado_hito, pr.municipio_hito, pr.parroquia_hito, pr.nombre_hito)
+                = (p_estado, p_municipio, p_parroquia, p_hito)
+            GROUP BY pr.nombre_estado, pr.nombre_municipio, pr.nombre_ruta, f.nombre_ruta
+        ) x), '[]'::JSONB));
+
+    -- Evaluaciones verificadas del hito (cada una respaldada por una visita registrada)
+    v_ficha := v_ficha || jsonb_build_object('evaluaciones', (
+        SELECT jsonb_build_object(
+                   'total',              count(*),
+                   'calificacion',       round(avg(ev.calificacion), 2),
+                   'seguridad',          round(avg(ev.indice_seguridad), 2),
+                   'distribucion',       jsonb_build_array(
+                                             count(*) FILTER (WHERE ev.calificacion = 1),
+                                             count(*) FILTER (WHERE ev.calificacion = 2),
+                                             count(*) FILTER (WHERE ev.calificacion = 3),
+                                             count(*) FILTER (WHERE ev.calificacion = 4),
+                                             count(*) FILTER (WHERE ev.calificacion = 5)),
+                   'resenas',            COALESCE(jsonb_agg(jsonb_build_object(
+                                             'cod_resena',       ev.cod_resena,
+                                             'fecha_emision',    to_char(ev.fecha_emision, 'YYYY-MM-DD'),
+                                             'calificacion',     ev.calificacion,
+                                             'indice_seguridad', ev.indice_seguridad,
+                                             'opinion',          ev.opinion,
+                                             'visitante',        split_part(vt.nombres, ' ', 1) || ' '
+                                                                 || left(vt.apellidos, 1) || '.')
+                                         ORDER BY ev.fecha_emision DESC, ev.cod_resena DESC)
+                                         FILTER (WHERE ev.cod_resena IS NOT NULL), '[]'::JSONB))
+        FROM evaluacion ev
+        JOIN visita vs
+          ON (vs.tipo_documento, vs.num_documento, vs.fecha_hora)
+           = (ev.tipo_doc_vis, ev.num_doc_vis, ev.fecha_hora_vis)
+        JOIN visitante vt
+          ON (vt.tipo_documento, vt.num_documento) = (vs.tipo_documento, vs.num_documento)
+        WHERE (vs.nombre_estado, vs.nombre_municipio, vs.nombre_parroquia, vs.nombre_hito)
+            = (p_estado, p_municipio, p_parroquia, p_hito)));
+
+    RETURN v_ficha;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- Paso 10: Rutas por región y categoría (CON-02, pantalla V-01)
+-- =============================================
+-- Busca rutas por la región de origen (estado y municipio), la categoría, el tipo
+-- (fija o dinámica), la dificultad y la duración máxima. Todos los filtros son opcionales
+-- (NULL = sin filtro). Por cada ruta devuelve sus categorías, cuántos pasos e hitos tiene,
+-- los guías adscritos y el promedio de las evaluaciones verificadas (de recorridos completados).
+-- El nombre de una ruta solo es único dentro de su municipio de origen: por eso la región
+-- siempre acompaña al nombre (por ejemplo, hay tres "Centro Histórico").
+-- SECURITY DEFINER (08, sección 4): los promedios se calculan sobre recorrido, que
+-- rol_consulta no puede leer; la función solo devuelve los promedios, no los recorridos.
+CREATE OR REPLACE FUNCTION fn_rutas_por_region(
+    p_estado         VARCHAR  DEFAULT NULL,
+    p_municipio      VARCHAR  DEFAULT NULL,
+    p_categoria      VARCHAR  DEFAULT NULL,
+    p_tipo           VARCHAR  DEFAULT NULL,   -- 'fija' o 'dinámica'
+    p_dificultad     SMALLINT DEFAULT NULL,   -- exacta, de 1 a 5
+    p_duracion_max   INTEGER  DEFAULT NULL    -- minutos
+)
+RETURNS TABLE (
+    nombre_estado       VARCHAR,
+    nombre_municipio    VARCHAR,
+    nombre_ruta         VARCHAR,
+    tipo                TEXT,
+    categorias          TEXT,
+    duracion_estimada   INTEGER,
+    mejor_hora_inicio   TEXT,
+    nivel_dificultad    SMALLINT,
+    pasos               INTEGER,
+    hitos               INTEGER,
+    guias               TEXT,
+    total_evaluaciones  INTEGER,
+    calificacion        NUMERIC,
+    seguridad           NUMERIC
+) AS $$
+BEGIN
+    IF p_tipo IS NOT NULL AND p_tipo NOT IN ('fija', 'dinámica') THEN
+        RAISE EXCEPTION 'El tipo de ruta debe ser fija o dinámica.';
+    END IF;
+    IF p_dificultad IS NOT NULL AND p_dificultad NOT BETWEEN 1 AND 5 THEN
+        RAISE EXCEPTION 'La dificultad debe estar entre 1 y 5.';
+    END IF;
+    IF p_duracion_max IS NOT NULL AND p_duracion_max <= 0 THEN
+        RAISE EXCEPTION 'La duración máxima debe ser mayor que cero.';
+    END IF;
+
+    RETURN QUERY
+    SELECT r.nombre_estado, r.nombre_municipio, r.nombre_ruta,
+           CASE WHEN f.nombre_ruta IS NOT NULL THEN 'fija' ELSE 'dinámica' END,
+           (SELECT string_agg(cr.nombre_categoria, ', ' ORDER BY cr.nombre_categoria)
+            FROM clasifica_ruta cr
+            WHERE (cr.nombre_estado, cr.nombre_municipio, cr.nombre_ruta)
+                = (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)),
+           r.duracion_estimada,
+           to_char(r.mejor_hora_inicio, 'HH24:MI'),
+           r.nivel_dificultad,
+           (SELECT count(*)::INTEGER FROM paso_ruta p
+            WHERE (p.nombre_estado, p.nombre_municipio, p.nombre_ruta)
+                = (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)),
+           (SELECT count(*)::INTEGER FROM paso_ruta p
+            WHERE (p.nombre_estado, p.nombre_municipio, p.nombre_ruta)
+                = (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)
+              AND p.nombre_hito IS NOT NULL),
+           (SELECT string_agg(g.nombres || ' ' || g.apellidos, ', ' ORDER BY g.apellidos, g.nombres)
+            FROM adscrito a
+            JOIN guia g ON (g.num_rtn, g.cod_licencia) = (a.num_rtn, a.cod_licencia)
+            WHERE (a.nombre_estado, a.nombre_municipio, a.nombre_ruta)
+                = (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)),
+           COALESCE(ev.total, 0),
+           ev.calificacion,
+           ev.seguridad
+    FROM ruta r
+    LEFT JOIN fija f
+           ON (f.nombre_estado, f.nombre_municipio, f.nombre_ruta)
+            = (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)
+    LEFT JOIN LATERAL (
+        SELECT count(*)::INTEGER                       AS total,
+               round(avg(e.calificacion), 2)           AS calificacion,
+               round(avg(e.indice_seguridad), 2)       AS seguridad
+        FROM recorrido rc
+        JOIN evaluacion e
+          ON (e.tipo_doc_rec, e.num_doc_rec, e.fecha_hora_ini_rec)
+           = (rc.tipo_documento, rc.num_documento, rc.fecha_hora_inicio)
+        WHERE (rc.nombre_estado, rc.nombre_municipio, rc.nombre_ruta)
+            = (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)
+          AND rc.fecha_hora_fin IS NOT NULL
+    ) ev ON TRUE
+    WHERE (p_estado IS NULL OR r.nombre_estado = p_estado)
+      AND (p_municipio IS NULL OR r.nombre_municipio = p_municipio)
+      AND (p_categoria IS NULL OR EXISTS (
+              SELECT 1 FROM clasifica_ruta cr
+              WHERE (cr.nombre_estado, cr.nombre_municipio, cr.nombre_ruta)
+                  = (r.nombre_estado, r.nombre_municipio, r.nombre_ruta)
+                AND cr.nombre_categoria = p_categoria))
+      AND (p_tipo IS NULL
+           OR (p_tipo = 'fija' AND f.nombre_ruta IS NOT NULL)
+           OR (p_tipo = 'dinámica' AND f.nombre_ruta IS NULL))
+      AND (p_dificultad IS NULL OR r.nivel_dificultad = p_dificultad)
+      AND (p_duracion_max IS NULL OR r.duracion_estimada <= p_duracion_max);
+END;
+$$ LANGUAGE plpgsql STABLE;

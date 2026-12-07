@@ -5,6 +5,7 @@
 //   Visitas a hitos: registrar, evaluar (V-06) y eliminar.
 // Tablas con paginado, búsqueda y orden en el servidor (TablaDatos de Andrés).
 // Al eliminar un recorrido o una visita evaluados, su evaluación se borra con él (ON DELETE CASCADE).
+// ?hito=estado|municipio|parroquia|hito (desde la ficha de hito, V-03) abre "Registrar visita" con ese hito.
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import TablaDatos from '@/components/ui/TablaDatos';
@@ -49,10 +50,11 @@ const COLUMNAS_VISITAS = [
   { clave: 'fecha', titulo: 'Fecha y hora de la visita', render: (f) => fechaCorta(f.fecha) },
 ];
 
-export default function MisRecorridos() {
+export default function MisRecorridos({ hitoInicial = null }) {
   const [version, setVersion] = useState(0);
   const [conteo, setConteo] = useState(null);
-  const [modal, setModal] = useState(null); // { tipo: 'iniciar' | 'visita' | 'finalizar' | 'eliminar', fila?, clase? }
+  // { tipo: 'iniciar' | 'visita' | 'finalizar' | 'eliminar', fila?, clase?, hito? }
+  const [modal, setModal] = useState(hitoInicial ? { tipo: 'visita', hito: hitoInicial } : null);
   const [fin, setFin] = useState('');
   const [errorModal, setErrorModal] = useState(null);
   const [mensaje, setMensaje] = useState(null);
@@ -175,7 +177,7 @@ export default function MisRecorridos() {
 
       {modal?.tipo === 'visita' && (
         <Modal titulo="Registrar visita" onCerrar={() => setModal(null)}>
-          <FormVisita onCancelar={() => setModal(null)}
+          <FormVisita hitoInicial={modal.hito} onCancelar={() => setModal(null)}
             onGuardado={(v) => terminar(`Visita a ${v.nombre_hito} registrada el ${fechaCorta(v.fecha)}. Ya la puedes evaluar.`)} />
         </Modal>
       )}

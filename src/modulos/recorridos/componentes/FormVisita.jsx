@@ -10,9 +10,9 @@ import { ahoraLocal, unir } from './formato';
 
 const claveHito = (h) => unir(h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre_hito);
 
-export default function FormVisita({ onGuardado, onCancelar }) {
+export default function FormVisita({ hitoInicial = '', onGuardado, onCancelar }) {
   const hitos = useOpciones('hitos_todos');
-  const [datos, setDatos] = useState({ hito: '', fecha: '' });
+  const [datos, setDatos] = useState({ hito: hitoInicial ?? '', fecha: '' });
   const [error, setError] = useState(null);
   const [enviando, setEnviando] = useState(false);
 
