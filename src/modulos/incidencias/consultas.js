@@ -180,7 +180,12 @@ export async function registrarIncidencia(sesion, datos) {
     `SELECT fn_registrar_incidencia($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) AS num_reporte`,
     [deteccion, estimada, narrativa, sev, ...hito, ...tramo,
      rep.tipo_doc, rep.num_doc, rep.rtn, rep.licencia, rep.rif]));
-  return obtenerIncidencia(fila.num_reporte);
+  // Respuesta corta, sin los datos del reportante: obtenerIncidencia une con visitante, que el
+  // guía no puede leer (08). La pantalla solo muestra número, estado, lo afectado, severidad y fecha.
+  const [registrada] = await consultar(
+    `SELECT num_reporte, estado, severidad, tipo_afecta, afecta, fecha_limite
+     FROM ${VISTA_BANDEJA} WHERE b.num_reporte = $1`, [fila.num_reporte]);
+  return registrada;
 }
 
 // ---------- acciones de la institución (I-09) ----------
