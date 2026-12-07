@@ -13,6 +13,13 @@ const MENSAJES = {
   pk_visitante: 'Ya existe un visitante con ese tipo y número de documento',
   pk_accesibilidad_visitante: 'Hay dos especificaciones de accesibilidad repetidas',
   uq_visitante_id_usuario: 'Ese usuario ya pertenece a otro visitante (Restricción 30)',
+  // Guías
+  ck_guia_anos_trayectoria: 'Los años de trayectoria no pueden ser negativos (Restricción 4)',
+  ck_guia_tarifa_horaria: 'La tarifa horaria debe ser mayor que cero (Restricción 5)',
+  pk_guia: 'Ya existe un guía con ese RTN y código de licencia',
+  pk_idioma_guia: 'Hay un idioma repetido',
+  pk_especialidad_guia: 'Hay una especialidad repetida',
+  uq_guia_id_usuario: 'Ese usuario ya pertenece a otro guía (Restricción 30)',
 };
 
 /** Si el error es de una restricción conocida, lo cambia por uno con mensaje claro. */
