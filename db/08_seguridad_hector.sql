@@ -228,6 +228,11 @@ BEGIN
 
     -- Institución: credenciales afectadas por una incidencia (aviso FVA-02)
     PERFORM pg_temp.otorgar('SELECT', ARRAY['credencial'], 'rol_institucion');
+
+    -- Bloque 3 (Andrés): vistas de desnivel y reportes
+    PERFORM pg_temp.otorgar('SELECT', ARRAY['vw_desnivel_tramo'], 'rol_consulta');
+    PERFORM pg_temp.otorgar('SELECT', ARRAY['vw_reporte_infraestructura'], 'rol_institucion');
+    PERFORM pg_temp.otorgar('SELECT', ARRAY['vw_reporte_rendimiento_comercial'], 'rol_comercio, rol_institucion');
 END;
 $$;
 
