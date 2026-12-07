@@ -2,9 +2,11 @@
 // Rol interesado: instituciones y entes públicos patrimoniales. Sirve para priorizar el presupuesto de
 // mantenimiento, programar restauraciones y gestionar cierres o prórrogas según la severidad.
 import Link from 'next/link';
+import Aviso from '@/components/ui/Aviso';
 import BotonImprimir from '@/components/ui/BotonImprimir';
 import { estiloBotonSecundario, estiloInput } from '@/components/ui/Formulario';
 import { reporteInfraestructura } from '@/modulos/rutas/consultas';
+import { leerSesion } from '@/lib/sesion';
 import { conParametros } from '@/lib/cliente';
 
 const TAMANO = 15;
@@ -12,6 +14,11 @@ const COLOR = { crítico: 'bg-red-100 text-red-800', medio: 'bg-amber-100 text-a
 const fecha = (v) => (v ? new Date(v).toLocaleDateString('es-VE') : '—');
 
 export default async function ReporteInfraestructura({ searchParams }) {
+  const sesion = await leerSesion();
+  if (!sesion) return <Aviso>Debe iniciar sesión para ver este reporte.</Aviso>;
+  if (!['institucion', 'administrador'].includes(sesion.rol)) {
+    return <Aviso tipo="info">Solo las instituciones y el administrador pueden ver el reporte de estado de la infraestructura e incidencias.</Aviso>;
+  }
   const sp = await searchParams;
   const params = { ...sp, tamano: TAMANO };
   const { filas, total } = await reporteInfraestructura(params);

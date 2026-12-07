@@ -6,8 +6,10 @@ import { notFound } from 'next/navigation';
 import Aviso from '@/components/ui/Aviso';
 import BotonEliminarRuta from '@/modulos/rutas/componentes/BotonEliminarRuta';
 import { estiloBoton, estiloBotonSecundario, estiloInput } from '@/components/ui/Formulario';
-import { rutaDeClave } from '@/modulos/rutas/clave';
+import { claveDeRuta, rutaDeClave } from '@/modulos/rutas/clave';
 import { obtenerRuta, serviciosEnRuta, paradasEnRuta, agendaCultural } from '@/modulos/rutas/consultas';
+import { puedeGestionarRuta } from '@/modulos/rutas/permisos';
+import { leerSesion } from '@/lib/sesion';
 import { ErrorApi } from '@/lib/api';
 
 const PESTANAS = [
@@ -136,23 +138,28 @@ export default async function PaginaRuta({ params, searchParams }) {
   const sp = await searchParams;
   const clave = rutaDeClave(id);
   if (!clave) notFound();
+  const sesion = await leerSesion();
   let ruta;
   try { ruta = await obtenerRuta(clave); } catch (e) { if (e instanceof ErrorApi && e.estado === 404) notFound(); throw e; }
+  const puedeGestionar = await puedeGestionarRuta(clave, sesion);
+  const volverA = sesion && ['institucion', 'administrador'].includes(sesion.rol) ? '/rutas' : '/consultas/rutas-por-region';
   const pestana = PESTANAS.some(([p]) => p === sp.pestana) ? sp.pestana : 'itinerario';
-  const base = `/rutas/${encodeURIComponent(id)}`;
+  const base = `/rutas/${encodeURIComponent(claveDeRuta(clave))}`;
 
   return (
     <div className="space-y-5">
-      <p className="text-sm"><Link href="/rutas" className="text-blue-700 hover:underline">← Rutas</Link></p>
+      <p className="text-sm"><Link href={volverA} className="text-blue-700 hover:underline">← {volverA === '/rutas' ? 'Rutas' : 'Explorar rutas'}</Link></p>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-seccion text-texto">{ruta.nombre_ruta} <span className="ml-2 rounded bg-gray-100 px-2 py-0.5 align-middle text-xs font-normal text-gray-700">{ruta.tipo}</span></h2>
           <p className="text-sm text-gray-600">Origen: {ruta.nombre_municipio}, {ruta.nombre_estado}</p>
         </div>
-        <div className="flex gap-2">
-          <Link href={`${base}/editar`} className={estiloBoton}>Editar</Link>
-          <BotonEliminarRuta ruta={ruta} />
-        </div>
+        {puedeGestionar && (
+          <div className="flex gap-2">
+            <Link href={`${base}/editar`} className={estiloBoton}>Editar</Link>
+            <BotonEliminarRuta ruta={ruta} destino={volverA} />
+          </div>
+        )}
       </header>
       <dl className="grid grid-cols-2 gap-4 rounded border border-gray-200 p-4 sm:grid-cols-4">
         <Dato etiqueta="Duración">{ruta.duracion_estimada} min</Dato>
