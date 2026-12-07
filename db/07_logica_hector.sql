@@ -1560,3 +1560,76 @@ BEGIN
     RETURN v_hoja;
 END;
 $$ LANGUAGE plpgsql STABLE;
+
+-- =============================================
+-- Paso 13: Dar de baja la cuenta del visitante (CRUD-08, pantalla V-11 "Mi perfil")
+-- =============================================
+-- El visitante borra su propia cuenta desde "Mi perfil". Como en sp_cambiar_contrasena,
+-- primero se comprueba su contraseña actual. Se borran juntos el visitante y su usuario
+-- (R29: un usuario no puede quedar sin actor). Con el visitante se borran solos (ON DELETE
+-- CASCADE) sus especificaciones de accesibilidad, recorridos y visitas, y con ellos sus
+-- evaluaciones: son datos solo suyos.
+-- No se borra si tiene credenciales (son pagos que validan guías y comercios), incidencias
+-- reportadas (las siguen las instituciones) o rutas dinámicas creadas: esas llaves foráneas
+-- no son CASCADE. En ese caso se explica qué lo impide y no se borra nada.
+--
+-- SECURITY DEFINER: rol_visitante no tiene DELETE sobre visitante ni sobre usuario (08).
+-- Solo borra la cuenta del usuario que se pasa, y la app pasa el de la sesión.
+CREATE OR REPLACE PROCEDURE sp_dar_de_baja_visitante(
+    p_id_usuario  INTEGER,
+    p_contrasena  TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = rutas, extensions
+AS $$
+DECLARE
+    v_tipo           VARCHAR;
+    v_num            VARCHAR;
+    v_credenciales   INTEGER;
+    v_incidencias    INTEGER;
+    v_dinamicas      INTEGER;
+    v_motivos        TEXT[] := ARRAY[]::TEXT[];
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM usuario u
+        WHERE u.id_usuario = p_id_usuario
+          AND u.contrasena = crypt(p_contrasena, u.contrasena)
+    ) THEN
+        RAISE EXCEPTION 'La contraseña no es correcta.';
+    END IF;
+
+    SELECT v.tipo_documento, v.num_documento INTO v_tipo, v_num
+    FROM visitante v
+    WHERE v.id_usuario = p_id_usuario;
+
+    IF v_tipo IS NULL THEN
+        RAISE EXCEPTION 'El usuario % no es un visitante.', p_id_usuario;
+    END IF;
+
+    SELECT count(*) INTO v_credenciales FROM credencial c
+    WHERE (c.tipo_doc_adq, c.num_doc_adq) = (v_tipo, v_num);
+    SELECT count(*) INTO v_incidencias FROM incidencia i
+    WHERE (i.tipo_doc_rep, i.num_doc_rep) = (v_tipo, v_num);
+    SELECT count(*) INTO v_dinamicas FROM dinamica d
+    WHERE (d.tipo_doc_creador, d.num_doc_creador) = (v_tipo, v_num);
+
+    IF v_credenciales > 0 THEN
+        v_motivos := v_motivos || format('%s credencial(es)', v_credenciales);
+    END IF;
+    IF v_incidencias > 0 THEN
+        v_motivos := v_motivos || format('%s incidencia(s) reportada(s)', v_incidencias);
+    END IF;
+    IF v_dinamicas > 0 THEN
+        v_motivos := v_motivos || format('%s ruta(s) dinámica(s)', v_dinamicas);
+    END IF;
+
+    IF cardinality(v_motivos) > 0 THEN
+        RAISE EXCEPTION 'No se puede dar de baja la cuenta: tiene %. Esos registros se conservan; si necesita darse de baja, contacte al administrador.',
+            array_to_string(v_motivos, ', ');
+    END IF;
+
+    DELETE FROM visitante WHERE id_usuario = p_id_usuario;
+    DELETE FROM usuario WHERE id_usuario = p_id_usuario;
+END;
+$$;

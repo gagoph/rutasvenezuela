@@ -38,6 +38,9 @@ const MENSAJES = {
   uq_institucion_denominacion_oficial: 'Ya existe una institución con esa denominación oficial (Restricción 15)',
   uq_institucion_id_usuario: 'Ese usuario ya pertenece a otra institución (Restricción 30)',
   ck_institucion_nivel_competencia: 'El nivel de competencia debe ser nacional, estadal, municipal o parroquial (Restricción 8)',
+  // Rutas a las que está adscrito un guía (G-01)
+  pk_adscrito: 'Ya está adscrito a esa ruta',
+  fk_adscrito_ruta: 'La ruta seleccionada no existe',
 };
 
 /** Si el error es de una restricción conocida, lo cambia por uno con mensaje claro. */

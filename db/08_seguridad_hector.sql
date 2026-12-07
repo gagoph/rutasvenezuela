@@ -155,6 +155,10 @@ GRANT SELECT ON guia, especialidad_guia, idioma_guia, adscrito,
 GRANT EXECUTE ON PROCEDURE sp_cambiar_contrasena(INTEGER, TEXT, TEXT)
     TO rol_visitante, rol_guia, rol_comercio, rol_institucion;
 
+-- El visitante puede dar de baja su propia cuenta desde "Mi perfil" (V-11, 07 paso 13).
+-- El procedimiento es SECURITY DEFINER: así no hace falta darle DELETE sobre visitante y usuario.
+GRANT EXECUTE ON PROCEDURE sp_dar_de_baja_visitante(INTEGER, TEXT) TO rol_visitante;
+
 -- Visitante: su perfil, sus recorridos, visitas y evaluaciones, y reportar incidencias.
 -- Puede borrar un recorrido (por ejemplo, uno abandonado); su evaluación se borra con él (ON DELETE CASCADE).
 GRANT SELECT, UPDATE ON visitante TO rol_visitante;
@@ -280,6 +284,7 @@ $$;
 GRANT EXECUTE ON ALL ROUTINES IN SCHEMA rutas TO rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_login(VARCHAR, VARCHAR, VARCHAR, TEXT) FROM rol_consulta;
 REVOKE EXECUTE ON PROCEDURE sp_cambiar_contrasena(INTEGER, TEXT, TEXT) FROM rol_consulta;
+REVOKE EXECUTE ON PROCEDURE sp_dar_de_baja_visitante(INTEGER, TEXT) FROM rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_incidencias_vencidas() FROM rol_consulta;
 REVOKE EXECUTE ON FUNCTION fn_registrar_incidencia(TIMESTAMP, DATE, TEXT, VARCHAR, VARCHAR, VARCHAR,
         VARCHAR, VARCHAR, INTEGER, INTEGER, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR) FROM rol_consulta;

@@ -42,7 +42,8 @@ const CAMPOS = {
 
 const vacio = (tipo) => ({ id1: tipo === 'visitante' ? 'cédula' : '', id2: '', contrasena: '' });
 
-export default function FormularioLogin() {
+/** aviso: mensaje opcional arriba del formulario (por ejemplo, después de dar de baja la cuenta). */
+export default function FormularioLogin({ aviso = null }) {
   const router = useRouter();
   const [tipo, setTipo] = useState('visitante');
   const [valores, setValores] = useState(vacio('visitante'));
@@ -102,6 +103,7 @@ export default function FormularioLogin() {
         <section className="rounded-tarjeta border border-borde bg-superficie p-6 shadow-tarjeta">
           <h1 className="text-seccion text-texto">Iniciar sesión</h1>
           <p className="mb-5 mt-0.5 text-cuerpo text-texto-suave">Elige tu tipo de usuario e identifícate.</p>
+          {aviso && <div className="mb-4"><Aviso tipo="ok">{aviso}</Aviso></div>}
 
           <form onSubmit={enviar} noValidate className="space-y-4">
             <Campo etiqueta="Tipo de usuario" obligatorio>
