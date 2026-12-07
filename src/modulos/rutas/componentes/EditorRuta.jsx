@@ -31,10 +31,11 @@ const VACIO = {
   categorias: [], preferencias: [], pasos: [],
 };
 
-export default function EditorRuta({ inicial }) {
+export default function EditorRuta({ inicial, tipoInicial = 'fija' }) {
   const router = useRouter();
   const editando = Boolean(inicial);
-  const [f, setF] = useState(inicial ?? VACIO);
+  const [f, setF] = useState(inicial ?? { ...VACIO, tipo: tipoInicial });
+  const esDinamica = f.tipo === 'dinamica' || f.tipo === 'dinámica';
   const [error, setError] = useState(null);
   const [enviando, setEnviando] = useState(false);
   const [nuevoTipo, setNuevoTipo] = useState('hito');
@@ -67,9 +68,10 @@ export default function EditorRuta({ inicial }) {
     setError(null);
     if (f.pasos.length < 2) return setError('El itinerario necesita al menos dos pasos (origen y destino)');
     if (f.pasos[0].tipo !== 'hito') return setError('El primer paso del itinerario debe ser un hito');
+    if (esDinamica && f.preferencias.length === 0) return setError('Seleccione al menos una preferencia de transporte');
     setEnviando(true);
     const cuerpo = {
-      nombre_ruta: f.nombre_ruta, tipo: 'fija', duracion_estimada: f.duracion_estimada, mejor_hora_inicio: f.mejor_hora_inicio,
+      nombre_ruta: f.nombre_ruta, tipo: esDinamica ? 'dinamica' : 'fija', duracion_estimada: f.duracion_estimada, mejor_hora_inicio: f.mejor_hora_inicio,
       nivel_dificultad: f.nivel_dificultad, categorias: f.categorias, preferencias: f.preferencias,
       pasos: f.pasos.map((p) => (p.tipo === 'hito' ? { hito: p.hito } : { parada: p.parada })),
     };
@@ -105,7 +107,7 @@ export default function EditorRuta({ inicial }) {
           : <Casillas opciones={categorias.map((c) => c.nombre_categoria)} valor={f.categorias} onChange={(v) => setF({ ...f, categorias: v })} />}
       </fieldset>
 
-      {editando && f.tipo === 'dinámica' && (
+      {esDinamica && (
         <fieldset className="space-y-1">
           <legend className="text-sm font-medium text-gray-700">Preferencias de transporte</legend>
           <Casillas opciones={MODOS} valor={f.preferencias} onChange={(v) => setF({ ...f, preferencias: v })} />

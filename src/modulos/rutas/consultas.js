@@ -135,9 +135,19 @@ async function insertarPasos(q, clave, pasos) {
   }
 }
 
-async function guardarCategorias(q, clave, categorias) {
-  await q('DELETE FROM clasifica_ruta WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3)', clave);
-  for (const c of new Set(categorias.map((x) => String(x).trim()).filter(Boolean))) {
+async function guardarCategorias(q, clave, categorias, { nueva = false } = {}) {
+  const limpias = [...new Set(categorias.map((x) => String(x).trim()).filter(Boolean))];
+  if (!nueva) {
+    const { rows } = await q(
+      'SELECT nombre_categoria FROM clasifica_ruta WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3) ORDER BY 1',
+      clave,
+    );
+    const actuales = rows.map((r) => r.nombre_categoria);
+    const nuevasOrd = [...limpias].sort();
+    if (actuales.length === nuevasOrd.length && actuales.every((c, i) => c === nuevasOrd[i])) return;
+    await q('DELETE FROM clasifica_ruta WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3)', clave);
+  }
+  for (const c of limpias) {
     await q('INSERT INTO clasifica_ruta (nombre_estado, nombre_municipio, nombre_ruta, nombre_categoria) VALUES ($1, $2, $3, $4)', [...clave, c]);
   }
 }
@@ -176,7 +186,7 @@ export function crearRuta(d) {
         await q('INSERT INTO preferencia_transporte_dinamica (nombre_estado, nombre_municipio, nombre_ruta, preferencia_transporte) VALUES ($1, $2, $3, $4)', [...clave, p]);
       }
     }
-    await guardarCategorias(q, clave, lista(d.categorias, 'categorías'));
+    await guardarCategorias(q, clave, lista(d.categorias, 'categorías'), { nueva: true });
     await insertarPasos(q, clave, pasos);
     return { nombre_estado: estado, nombre_municipio: municipio, nombre_ruta: nombre };
   });
@@ -193,11 +203,12 @@ export function actualizarRuta(k, d) {
         WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3)`, [...clave, duracion, horaInicio, dificultad]);
     if (!rowCount) throw noEncontrado('La ruta no existe');
     if (Array.isArray(d.categorias)) await guardarCategorias(q, clave, d.categorias);
-    if (Array.isArray(d.preferencias) && d.preferencias.length > 0) {
+    if (Array.isArray(d.preferencias)) {
       const { rowCount: esDinamica } = await q('SELECT 1 FROM dinamica WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3)', clave);
       if (esDinamica) {
+        const prefs = lista(d.preferencias, 'preferencias de transporte', { minimo: 1 });
         await q('DELETE FROM preferencia_transporte_dinamica WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3)', clave);
-        for (const p of new Set(d.preferencias)) {
+        for (const p of new Set(prefs)) {
           await q('INSERT INTO preferencia_transporte_dinamica (nombre_estado, nombre_municipio, nombre_ruta, preferencia_transporte) VALUES ($1, $2, $3, $4)', [...clave, p]);
         }
       }

@@ -2,9 +2,12 @@
 // Rol interesado: comercios y aliados de servicio. Sirve para medir el retorno de sus paquetes promocionales,
 // controlar los cupos y conciliar los ingresos por credenciales de sus servicios y experiencias.
 import Link from 'next/link';
+import Aviso from '@/components/ui/Aviso';
 import BotonImprimir from '@/components/ui/BotonImprimir';
 import { estiloBotonSecundario, estiloInput } from '@/components/ui/Formulario';
 import { reporteRendimientoComercial } from '@/modulos/rutas/consultas';
+import { rifComercio } from '@/modulos/rutas/permisos';
+import { leerSesion } from '@/lib/sesion';
 import { conParametros } from '@/lib/cliente';
 
 const TAMANO = 15;
@@ -12,25 +15,41 @@ const bs = (v) => `Bs. ${Number(v).toLocaleString('es-VE', { minimumFractionDigi
 const fecha = (v) => (v ? new Date(v).toLocaleDateString('es-VE') : '—');
 
 export default async function ReporteRendimientoComercial({ searchParams }) {
+  const sesion = await leerSesion();
+  if (!sesion) return <Aviso>Debe iniciar sesión para ver este reporte.</Aviso>;
+  if (!['comercio', 'institucion', 'administrador'].includes(sesion.rol)) {
+    return <Aviso tipo="info">Solo los comercios, las instituciones y el administrador pueden ver el reporte de rendimiento comercial.</Aviso>;
+  }
+
   const sp = await searchParams;
-  const { filas, total, totales } = await reporteRendimientoComercial({ ...sp, tamano: TAMANO });
+  const esComercio = sesion.rol === 'comercio';
+  const comercio = esComercio ? await rifComercio(sesion) : null;
+  const rifEfectivo = esComercio ? comercio.rif : sp.rif;
+  const { filas, total, totales } = await reporteRendimientoComercial({ ...sp, rif: rifEfectivo, tamano: TAMANO });
   const pagina = Math.max(1, Number(sp.pagina) || 1);
   const paginas = Math.max(1, Math.ceil(total / TAMANO));
-  const filtros = { rif: sp.rif, tipo: sp.tipo, buscar: sp.buscar };
+  const filtros = { rif: esComercio ? undefined : sp.rif, tipo: sp.tipo, buscar: sp.buscar };
   const enlace = (p) => conParametros('/reportes/rendimiento-comercial', { ...filtros, pagina: p });
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-sm text-gray-600">Credenciales emitidas, canjeadas, canceladas y vencidas por experiencia promovida y por servicio reservado (REQ-REP-03). Emitido el {new Date().toLocaleDateString('es-VE')}.</p>
+          <p className="text-sm text-gray-600">
+            Credenciales emitidas, canjeadas, canceladas y vencidas por experiencia promovida y por servicio reservado (REQ-REP-03). Emitido el {new Date().toLocaleDateString('es-VE')}.
+          </p>
+          {comercio && (
+            <p className="mt-1 text-xs font-medium text-gray-700">
+              Comercio de la sesión: {comercio.razon_social} ({comercio.rif})
+            </p>
+          )}
         </div>
         <BotonImprimir />
       </div>
 
       <form method="get" className="flex flex-wrap items-end gap-2 print:hidden">
-        <label className="text-sm">Buscar<input name="buscar" defaultValue={sp.buscar ?? ''} placeholder="razón social, RIF o concepto" className={`${estiloInput} mt-1 w-64`} /></label>
-        <label className="text-sm">RIF<input name="rif" defaultValue={sp.rif ?? ''} className={`${estiloInput} mt-1 w-40`} /></label>
+        <label className="text-sm">Buscar<input name="buscar" defaultValue={sp.buscar ?? ''} placeholder={esComercio ? 'concepto' : 'razón social, RIF o concepto'} className={`${estiloInput} mt-1 w-64`} /></label>
+        {!esComercio && <label className="text-sm">RIF<input name="rif" defaultValue={sp.rif ?? ''} className={`${estiloInput} mt-1 w-40`} /></label>}
         <label className="text-sm">Concepto
           <select name="tipo" defaultValue={sp.tipo ?? ''} className={`${estiloInput} mt-1 w-44`}>
             <option value="">Experiencias y servicios</option><option value="experiencia">Experiencias</option><option value="servicio">Servicios</option>
