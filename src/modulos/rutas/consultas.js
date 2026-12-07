@@ -7,7 +7,7 @@
 // Por eso una ruta se crea y se modifica siempre dentro de una transacción.
 import { consultar, transaccion } from '@/lib/pg';
 import { listar } from '@/lib/listado';
-import { invalido, noEncontrado, texto, numero, hora, lista } from '@/lib/api';
+import { ErrorApi, invalido, noEncontrado, texto, numero, hora, lista } from '@/lib/api';
 
 const LEER = (params, k) => (params?.get ? params.get(k) : params?.[k]);
 
@@ -137,18 +137,28 @@ async function insertarPasos(q, clave, pasos) {
 
 async function guardarCategorias(q, clave, categorias, { nueva = false } = {}) {
   const limpias = [...new Set(categorias.map((x) => String(x).trim()).filter(Boolean))];
-  if (!nueva) {
-    const { rows } = await q(
-      'SELECT nombre_categoria FROM clasifica_ruta WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3) ORDER BY 1',
-      clave,
-    );
-    const actuales = rows.map((r) => r.nombre_categoria);
-    const nuevasOrd = [...limpias].sort();
-    if (actuales.length === nuevasOrd.length && actuales.every((c, i) => c === nuevasOrd[i])) return;
-    await q('DELETE FROM clasifica_ruta WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3)', clave);
-  }
-  for (const c of limpias) {
-    await q('INSERT INTO clasifica_ruta (nombre_estado, nombre_municipio, nombre_ruta, nombre_categoria) VALUES ($1, $2, $3, $4)', [...clave, c]);
+  try {
+    if (!nueva) {
+      const { rows } = await q(
+        'SELECT nombre_categoria FROM clasifica_ruta WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3) ORDER BY 1',
+        clave,
+      );
+      const actuales = rows.map((r) => r.nombre_categoria);
+      const nuevasOrd = [...limpias].sort();
+      if (actuales.length === nuevasOrd.length && actuales.every((c, i) => c === nuevasOrd[i])) return;
+      await q('DELETE FROM clasifica_ruta WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3)', clave);
+    }
+    for (const c of limpias) {
+      await q('INSERT INTO clasifica_ruta (nombre_estado, nombre_municipio, nombre_ruta, nombre_categoria) VALUES ($1, $2, $3, $4)', [...clave, c]);
+    }
+  } catch (e) {
+    if (e?.code === '42501') {
+      throw new ErrorApi(
+        'El rol visitante no tiene permiso en la base de datos para guardar categorías (falta clasifica_ruta en 08_seguridad_hector.sql). Puedes guardarla sin marcar categorías.',
+        403,
+      );
+    }
+    throw e;
   }
 }
 

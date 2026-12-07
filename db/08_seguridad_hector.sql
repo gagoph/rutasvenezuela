@@ -261,9 +261,9 @@ BEGIN
         'via', 'nodo', 'tramo', 'modo_permitido_tramo', 'accede_por', 'parada', 'equipamiento_parada',
         'cercana_a'], 'rol_institucion');
 
-    -- Visitante: sus rutas dinámicas y sus credenciales
+    -- Visitante: sus rutas dinámicas (con sus categorías) y sus credenciales
     PERFORM pg_temp.otorgar('INSERT, UPDATE, DELETE', ARRAY[
-        'ruta', 'dinamica', 'preferencia_transporte_dinamica', 'paso_ruta'], 'rol_visitante');
+        'ruta', 'dinamica', 'preferencia_transporte_dinamica', 'clasifica_ruta', 'paso_ruta'], 'rol_visitante');
     PERFORM pg_temp.otorgar('SELECT, INSERT, UPDATE', ARRAY[
         'credencial', 'detalle_reserva_servicio'], 'rol_visitante');
 
