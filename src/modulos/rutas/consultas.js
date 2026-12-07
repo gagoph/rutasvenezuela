@@ -70,7 +70,7 @@ export async function obtenerRuta(k) {
   if (!rows[0]) throw noEncontrado('La ruta no existe');
   const ruta = rows[0];
 
-  const [pasos, categorias, guias, resumen, dinamica, prefs] = await Promise.all([
+  const [pasos, categorias, guias, resumen, prefs] = await Promise.all([
     consultar(
       `SELECT p.orden, CASE WHEN p.nombre_hito IS NOT NULL THEN 'hito' ELSE 'parada' END AS tipo,
               COALESCE(p.nombre_hito, pa.nombre) AS nombre, p.parroquia_hito, h.estado_operativo, h.libre_acceso,
@@ -87,16 +87,11 @@ export async function obtenerRuta(k) {
       `SELECT g.num_rtn, g.cod_licencia, g.nombres, g.apellidos FROM adscrito a
          JOIN guia g ON g.num_rtn = a.num_rtn AND g.cod_licencia = a.cod_licencia
         WHERE (a.nombre_estado, a.nombre_municipio, a.nombre_ruta) = ($1, $2, $3) ORDER BY g.apellidos`, clave),
+    // Promedios y creador: recorrido y visitante son datos personales que guía, comercio e
+    // institución no pueden leer; la función los resume con los permisos del dueño (07, paso 14).
     consultar(
-      `SELECT count(*)::int AS evaluaciones, ROUND(AVG(e.calificacion), 2) AS calificacion_promedio,
-              ROUND(AVG(e.indice_seguridad), 2) AS seguridad_promedio
-         FROM evaluacion e JOIN recorrido rc ON (rc.tipo_documento, rc.num_documento, rc.fecha_hora_inicio)
-                                              = (e.tipo_doc_rec, e.num_doc_rec, e.fecha_hora_ini_rec)
-        WHERE (rc.nombre_estado, rc.nombre_municipio, rc.nombre_ruta) = ($1, $2, $3)`, clave),
-    consultar(
-      `SELECT v.nombres, v.apellidos FROM dinamica d JOIN visitante v
-         ON (v.tipo_documento, v.num_documento) = (d.tipo_doc_creador, d.num_doc_creador)
-        WHERE (d.nombre_estado, d.nombre_municipio, d.nombre_ruta) = ($1, $2, $3)`, clave),
+      `SELECT evaluaciones, calificacion_promedio, seguridad_promedio, creador
+         FROM fn_resumen_ruta($1, $2, $3)`, clave),
     consultar(
       `SELECT preferencia_transporte FROM preferencia_transporte_dinamica
         WHERE (nombre_estado, nombre_municipio, nombre_ruta) = ($1, $2, $3) ORDER BY 1`, clave),
@@ -107,7 +102,6 @@ export async function obtenerRuta(k) {
     categorias: categorias.rows.map((c) => c.nombre_categoria),
     guias: guias.rows,
     ...resumen.rows[0],
-    creador: dinamica.rows[0] ? `${dinamica.rows[0].nombres} ${dinamica.rows[0].apellidos}` : null,
     preferencias: prefs.rows.map((p) => p.preferencia_transporte),
   };
 }

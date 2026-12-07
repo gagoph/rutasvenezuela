@@ -1633,3 +1633,54 @@ BEGIN
     DELETE FROM usuario WHERE id_usuario = p_id_usuario;
 END;
 $$;
+
+-- =============================================
+-- Paso 14: Resumen público de una ruta (detalle de ruta V-02, módulo de Andrés)
+-- =============================================
+-- El detalle de una ruta muestra cuántas evaluaciones tiene, su calificación y su seguridad
+-- promedio y, si es dinámica, quién la creó. Para eso hay que leer recorrido y visitante,
+-- que son datos personales: en 08 solo los leen el visitante y el administrador. Cuando la
+-- app entra como app_rutas, al guía, al comercio y a la institución la base les negaba el
+-- detalle completo ("permission denied for table recorrido").
+-- Esta función hace esa lectura con los permisos del dueño (SECURITY DEFINER), como las
+-- consultas CON-01 y CON-02 (pasos 9 y 10), y solo devuelve totales y el nombre de pila con
+-- la inicial del apellido del creador, nunca documentos ni fechas de recorridos.
+-- La pueden ejecutar todos los actores con sesión (08 da EXECUTE de todas las rutinas a
+-- rol_consulta).
+CREATE OR REPLACE FUNCTION fn_resumen_ruta(
+    p_nombre_estado    VARCHAR,
+    p_nombre_municipio VARCHAR,
+    p_nombre_ruta      VARCHAR
+)
+RETURNS TABLE (
+    evaluaciones          INTEGER,
+    calificacion_promedio NUMERIC,
+    seguridad_promedio    NUMERIC,
+    creador               TEXT
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = rutas, extensions
+AS $$
+    SELECT e.evaluaciones, e.calificacion_promedio, e.seguridad_promedio, c.creador
+    FROM (
+        SELECT count(*)::INTEGER                       AS evaluaciones,
+               ROUND(AVG(ev.calificacion), 2)          AS calificacion_promedio,
+               ROUND(AVG(ev.indice_seguridad), 2)      AS seguridad_promedio
+        FROM evaluacion ev
+        JOIN recorrido rc
+          ON (rc.tipo_documento, rc.num_documento, rc.fecha_hora_inicio)
+           = (ev.tipo_doc_rec, ev.num_doc_rec, ev.fecha_hora_ini_rec)
+        WHERE (rc.nombre_estado, rc.nombre_municipio, rc.nombre_ruta)
+            = (p_nombre_estado, p_nombre_municipio, p_nombre_ruta)
+    ) e
+    LEFT JOIN LATERAL (
+        SELECT v.nombres || ' ' || left(v.apellidos, 1) || '.' AS creador
+        FROM dinamica d
+        JOIN visitante v
+          ON (v.tipo_documento, v.num_documento) = (d.tipo_doc_creador, d.num_doc_creador)
+        WHERE (d.nombre_estado, d.nombre_municipio, d.nombre_ruta)
+            = (p_nombre_estado, p_nombre_municipio, p_nombre_ruta)
+    ) c ON TRUE;
+$$;
