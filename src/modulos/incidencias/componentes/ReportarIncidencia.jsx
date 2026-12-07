@@ -1,13 +1,14 @@
 'use client';
 // Autor: Héctor Gago (C.I. 31.065.384)
 // V-09 Reportar incidencia: el formulario y, al enviarlo, el número de reporte registrado.
+// hitoInicial (?hito= desde la ficha de hito, V-03) deja ese hito ya elegido.
 import { useState } from 'react';
 import Aviso from '@/components/ui/Aviso';
 import { estiloBotonSecundario } from '@/components/ui/Formulario';
 import FormIncidencia from './FormIncidencia';
 import { ESTADO, SEVERIDAD, fechaCorta, numeroReporte } from './formato';
 
-export default function ReportarIncidencia({ esInstitucion }) {
+export default function ReportarIncidencia({ esInstitucion, hitoInicial = null }) {
   const [registrada, setRegistrada] = useState(null);
 
   if (registrada) {
@@ -32,7 +33,7 @@ export default function ReportarIncidencia({ esInstitucion }) {
 
   return (
     <div className="max-w-3xl">
-      <FormIncidencia esInstitucion={esInstitucion} onRegistrado={setRegistrada} />
+      <FormIncidencia esInstitucion={esInstitucion} hitoInicial={hitoInicial} onRegistrado={setRegistrada} />
     </div>
   );
 }

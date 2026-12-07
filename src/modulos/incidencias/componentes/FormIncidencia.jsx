@@ -21,11 +21,11 @@ function ahoraLocal() {
 const claveHito = (h) => [h.nombre_estado, h.nombre_municipio, h.nombre_parroquia, h.nombre_hito].join('|');
 const claveTramo = (t) => `${t.cod_via}|${t.num_tramo}`;
 
-export default function FormIncidencia({ esInstitucion = false, onRegistrado, onCancelar }) {
+export default function FormIncidencia({ esInstitucion = false, hitoInicial = '', onRegistrado, onCancelar }) {
   const hitos = useOpciones('hitos_todos');
   const tramos = useOpciones('tramos');
   const [datos, setDatos] = useState({
-    afecta: 'hito', hito: '', tramo: '', fecha_hora_deteccion: '', fecha_estimada_resolucion: '',
+    afecta: 'hito', hito: hitoInicial ?? '', tramo: '', fecha_hora_deteccion: '', fecha_estimada_resolucion: '',
     severidad: 'medio', narrativa: '',
   });
   const [error, setError] = useState(null);
