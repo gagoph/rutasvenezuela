@@ -4,6 +4,9 @@ import { useEffect, useId, useState } from 'react';
 import Aviso from '@/components/ui/Aviso';
 import useOpciones from '@/components/ui/useOpciones';
 import { Campo, estiloInput, estiloBoton, estiloBotonSecundario } from '@/components/ui/Formulario';
+
+// estiloInput trae w-full, que le gana a w-36/w-32: en las filas (horarios, accesibilidad) se usa sin él
+const estiloCorto = estiloInput.replace('w-full', '');
 import { llamar } from '@/lib/cliente';
 import CamposContrasena, { revisarContrasena } from './CamposContrasena';
 
@@ -19,7 +22,9 @@ const VACIO = {
 // La API devuelve cod_via y num_tramo; el formulario los junta en un solo <select> ("1|2")
 const aFormulario = (c) => ({ ...VACIO, ...c, tramo: `${c.cod_via}|${c.num_tramo}`, contrasena: '', confirmacion: '' });
 
-export default function FormComercio({ inicial, urlRegistro, onGuardado, onCancelar }) {
+// perfil = true: lo usa "Mi perfil" (modulos/perfil) para que el actor edite sus propios datos.
+// Ahí no se muestra la contraseña (tiene su propia sección, que pide la actual) y Cancelar es opcional.
+export default function FormComercio({ inicial, urlRegistro, onGuardado, onCancelar, perfil = false }) {
   const editando = Boolean(inicial);
   const [f, setF] = useState(inicial ? aFormulario(inicial) : VACIO);
   const [categorias, setCategorias] = useState([]);
@@ -57,7 +62,7 @@ export default function FormComercio({ inicial, urlRegistro, onGuardado, onCance
     const r = await llamar(editando ? urlRegistro : '/api/comercios', editando ? 'PUT' : 'POST', { ...resto, cod_via, num_tramo });
     setEnviando(false);
     if (!r.ok) return setError(r.error);
-    onGuardado(editando ? 'Comercio actualizado' : 'Comercio creado');
+    onGuardado(editando ? 'Comercio actualizado' : 'Comercio creado', r.datos);
   }
 
   return (
@@ -123,14 +128,14 @@ export default function FormComercio({ inicial, urlRegistro, onGuardado, onCance
         </p>
         {f.horarios.map((h, i) => (
           <div key={i} className="flex flex-wrap gap-2">
-            <select aria-label={`Día del horario ${i + 1}`} className={`${estiloInput} w-36`} value={h.dia_semana}
+            <select aria-label={`Día del horario ${i + 1}`} className={`${estiloCorto} w-36`} value={h.dia_semana}
               onChange={(e) => cambiarHorario(i, 'dia_semana', e.target.value)}>
               {DIAS_SEMANA.map((d) => <option key={d}>{d}</option>)}
             </select>
-            <input type="time" aria-label={`Apertura del horario ${i + 1}`} className={`${estiloInput} w-32`} value={h.hora_apert}
+            <input type="time" aria-label={`Apertura del horario ${i + 1}`} className={`${estiloCorto} w-32`} value={h.hora_apert}
               onChange={(e) => cambiarHorario(i, 'hora_apert', e.target.value)} required />
             <span className="self-center text-sm text-gray-500">a</span>
-            <input type="time" aria-label={`Cierre del horario ${i + 1}`} className={`${estiloInput} w-32`} value={h.hora_cierr}
+            <input type="time" aria-label={`Cierre del horario ${i + 1}`} className={`${estiloCorto} w-32`} value={h.hora_cierr}
               onChange={(e) => cambiarHorario(i, 'hora_cierr', e.target.value)} required />
             <button type="button" className={estiloBotonSecundario} onClick={() => quitarHorario(i)}>Quitar</button>
           </div>
@@ -138,13 +143,17 @@ export default function FormComercio({ inicial, urlRegistro, onGuardado, onCance
         <button type="button" className={estiloBotonSecundario} onClick={agregarHorario}>+ Agregar horario</button>
       </fieldset>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion} onCambiar={poner} />
-      </div>
+      {!perfil && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion} onCambiar={poner} />
+        </div>
+      )}
 
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancelar} className={estiloBotonSecundario}>Cancelar</button>
-        <button type="submit" disabled={enviando} className={estiloBoton}>{enviando ? 'Guardando…' : 'Guardar'}</button>
+        {onCancelar && <button type="button" onClick={onCancelar} className={estiloBotonSecundario}>Cancelar</button>}
+        <button type="submit" disabled={enviando} className={estiloBoton}>
+          {enviando ? 'Guardando…' : perfil ? 'Guardar cambios' : 'Guardar'}
+        </button>
       </div>
     </form>
   );

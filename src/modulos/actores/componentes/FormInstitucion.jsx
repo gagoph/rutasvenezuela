@@ -13,7 +13,9 @@ const VACIO = {
   decreto_adscripcion: '', contrasena: '', confirmacion: '',
 };
 
-export default function FormInstitucion({ inicial, urlRegistro, onGuardado, onCancelar }) {
+// perfil = true: lo usa "Mi perfil" (modulos/perfil) para que el actor edite sus propios datos.
+// Ahí no se muestra la contraseña (tiene su propia sección, que pide la actual) y Cancelar es opcional.
+export default function FormInstitucion({ inicial, urlRegistro, onGuardado, onCancelar, perfil = false }) {
   const editando = Boolean(inicial);
   const [f, setF] = useState(inicial ? { ...VACIO, ...inicial } : VACIO);
   const [error, setError] = useState(null);
@@ -31,7 +33,7 @@ export default function FormInstitucion({ inicial, urlRegistro, onGuardado, onCa
     const r = await llamar(editando ? urlRegistro : '/api/instituciones', editando ? 'PUT' : 'POST', cuerpo);
     setEnviando(false);
     if (!r.ok) return setError(r.error);
-    onGuardado(editando ? 'Institución actualizada' : 'Institución creada');
+    onGuardado(editando ? 'Institución actualizada' : 'Institución creada', r.datos);
   }
 
   return (
@@ -55,12 +57,14 @@ export default function FormInstitucion({ inicial, urlRegistro, onGuardado, onCa
         <Campo etiqueta="Decreto de adscripción patrimonial" ayuda="Ej.: Decreto N.º 118 de la Alcaldía de Caracas (2019)">
           <input className={estiloInput} value={f.decreto_adscripcion} onChange={cambiar('decreto_adscripcion')} required maxLength={150} />
         </Campo>
-        <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion} onCambiar={poner} />
+        {!perfil && <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion} onCambiar={poner} />}
       </div>
 
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancelar} className={estiloBotonSecundario}>Cancelar</button>
-        <button type="submit" disabled={enviando} className={estiloBoton}>{enviando ? 'Guardando…' : 'Guardar'}</button>
+        {onCancelar && <button type="button" onClick={onCancelar} className={estiloBotonSecundario}>Cancelar</button>}
+        <button type="submit" disabled={enviando} className={estiloBoton}>
+          {enviando ? 'Guardando…' : perfil ? 'Guardar cambios' : 'Guardar'}
+        </button>
       </div>
     </form>
   );

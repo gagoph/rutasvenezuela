@@ -6,8 +6,10 @@ import FormularioLogin from '@/modulos/actores/componentes/FormularioLogin';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Pagina() {
+export default async function Pagina({ searchParams }) {
   const sesion = await leerSesion();
   if (sesion) redirect(DESTINO[sesion.rol]);
-  return <FormularioLogin />;
+  // ?baja=1: viene de "Dar de baja mi cuenta" (V-11)
+  const { baja } = await searchParams;
+  return <FormularioLogin aviso={baja ? 'Su cuenta fue dada de baja. Gracias por usar RutasVenezuela.' : null} />;
 }

@@ -12,7 +12,9 @@ const VACIO = {
   tarifa_horaria: '', zona: '', idiomas: ['español'], especialidades: [], contrasena: '', confirmacion: '',
 };
 
-export default function FormGuia({ inicial, urlRegistro, onGuardado, onCancelar }) {
+// perfil = true: lo usa "Mi perfil" (modulos/perfil) para que el actor edite sus propios datos.
+// Ahí no se muestra la contraseña (tiene su propia sección, que pide la actual) y Cancelar es opcional.
+export default function FormGuia({ inicial, urlRegistro, onGuardado, onCancelar, perfil = false }) {
   const editando = Boolean(inicial);
   const [f, setF] = useState(inicial ? { ...VACIO, ...inicial, contrasena: '', confirmacion: '' } : VACIO);
   const [sugerencias, setSugerencias] = useState({ idiomas: [], especialidades: [] });
@@ -35,7 +37,7 @@ export default function FormGuia({ inicial, urlRegistro, onGuardado, onCancelar 
     const r = await llamar(editando ? urlRegistro : '/api/guias', editando ? 'PUT' : 'POST', cuerpo);
     setEnviando(false);
     if (!r.ok) return setError(r.error);
-    onGuardado(editando ? 'Guía actualizado' : 'Guía creado');
+    onGuardado(editando ? 'Guía actualizado' : 'Guía creado', r.datos);
   }
 
   return (
@@ -66,12 +68,14 @@ export default function FormGuia({ inicial, urlRegistro, onGuardado, onCancelar 
           sugerencias={sugerencias.idiomas} ayuda="Al menos uno (Restricción 28)" />
         <CampoLista etiqueta="Especialidades temáticas" valores={f.especialidades} onChange={(v) => poner('especialidades', v)}
           sugerencias={sugerencias.especialidades} ayuda="Al menos una (Restricción 28)" />
-        <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion} onCambiar={poner} />
+        {!perfil && <CamposContrasena editando={editando} valor={f.contrasena} confirmacion={f.confirmacion} onCambiar={poner} />}
       </div>
 
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancelar} className={estiloBotonSecundario}>Cancelar</button>
-        <button type="submit" disabled={enviando} className={estiloBoton}>{enviando ? 'Guardando…' : 'Guardar'}</button>
+        {onCancelar && <button type="button" onClick={onCancelar} className={estiloBotonSecundario}>Cancelar</button>}
+        <button type="submit" disabled={enviando} className={estiloBoton}>
+          {enviando ? 'Guardando…' : perfil ? 'Guardar cambios' : 'Guardar'}
+        </button>
       </div>
     </form>
   );
