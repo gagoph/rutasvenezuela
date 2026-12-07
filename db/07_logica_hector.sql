@@ -826,3 +826,46 @@ RETURNS TABLE (
                         AND o.estado = 'activo')
     ORDER BY 1, 2, 4;
 $$ LANGUAGE sql STABLE;
+
+-- =============================================
+-- Paso 8: Recorridos y visitas (CRUD-14, V-05)
+-- =============================================
+-- Nadie registra hoy algo que todavía no pasó: ni el inicio ni el fin de un recorrido,
+-- ni la fecha de una visita, pueden estar en el futuro. Si no, se podría finalizar un
+-- recorrido "mañana" y evaluarlo hoy (R27 solo compara contra la fecha de fin).
+-- "Ahora" es la hora de Venezuela, porque el servidor (Supabase) trabaja en UTC.
+-- Solo se revisa la fecha que cambia: los datos viejos no estorban al editar otra columna.
+CREATE OR REPLACE FUNCTION fn_trg_recorrido_visita_no_futuro()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_ahora TIMESTAMP := (now() AT TIME ZONE 'America/Caracas')::TIMESTAMP(0);
+BEGIN
+    IF TG_TABLE_NAME = 'recorrido' THEN
+        IF (TG_OP = 'INSERT' OR NEW.fecha_hora_inicio IS DISTINCT FROM OLD.fecha_hora_inicio)
+           AND NEW.fecha_hora_inicio > v_ahora THEN
+            RAISE EXCEPTION 'El recorrido no puede comenzar en el futuro (%).',
+                to_char(NEW.fecha_hora_inicio, 'DD/MM/YYYY HH24:MI');
+        END IF;
+        IF (TG_OP = 'INSERT' OR NEW.fecha_hora_fin IS DISTINCT FROM OLD.fecha_hora_fin)
+           AND NEW.fecha_hora_fin > v_ahora THEN
+            RAISE EXCEPTION 'El recorrido no puede terminar en el futuro (%).',
+                to_char(NEW.fecha_hora_fin, 'DD/MM/YYYY HH24:MI');
+        END IF;
+    ELSE
+        IF (TG_OP = 'INSERT' OR NEW.fecha_hora IS DISTINCT FROM OLD.fecha_hora)
+           AND NEW.fecha_hora > v_ahora THEN
+            RAISE EXCEPTION 'La visita no puede registrarse en el futuro (%).',
+                to_char(NEW.fecha_hora, 'DD/MM/YYYY HH24:MI');
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_recorrido_no_futuro
+    BEFORE INSERT OR UPDATE OF fecha_hora_inicio, fecha_hora_fin ON recorrido
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_recorrido_visita_no_futuro();
+
+CREATE TRIGGER trg_visita_no_futuro
+    BEFORE INSERT OR UPDATE OF fecha_hora ON visita
+    FOR EACH ROW EXECUTE FUNCTION fn_trg_recorrido_visita_no_futuro();
