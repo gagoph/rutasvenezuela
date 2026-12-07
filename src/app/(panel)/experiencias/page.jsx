@@ -1,10 +1,18 @@
 'use client';
 // Autor: Samuel Sangroni (C.I. 30.849.206) — GC-01 Experiencias promocionales (REQ-CRUD-12)
 import { useEffect, useState } from 'react';
+import { Plus, Pencil, Trash2 } from 'lucide-react';
 import TablaDatos from '@/components/ui/TablaDatos';
 import Modal from '@/components/ui/Modal';
 import Aviso from '@/components/ui/Aviso';
-import { Campo, estiloBoton, estiloBotonPeligro, estiloBotonSecundario, estiloInput } from '@/components/ui/Formulario';
+import { Campo, estiloInput } from '@/components/ui/Formulario';
+import {
+  btnPrimario,
+  btnSecundario,
+  btnPeligroSuave,
+  btnPeligroSolido,
+  selectCompacto,
+} from '@/modulos/territorio/estilos';
 import { codificarClave } from '@/modulos/territorio/clave';
 import { llamar } from '@/lib/cliente';
 
@@ -113,7 +121,6 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
   const esComercio = actor?.rol === 'comercio';
   const esGuia = actor?.rol === 'guia';
 
-  // Rutas permitidas: si es guía, solo las rutas a las que está adscrito (R51)
   const rutasDisponibles = esGuia
     ? opciones.rutas.filter((r) =>
         opciones.adscritos.some(
@@ -157,14 +164,12 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
 
   const [estRuta, munRuta, nomRuta] = form.rutaKey ? form.rutaKey.split('|') : ['', '', ''];
 
-  // Guías adscritos a la ruta seleccionada (R51)
   const guiasDeRuta = form.rutaKey
     ? opciones.adscritos.filter(
         (a) => a.nombre_estado === estRuta && a.nombre_municipio === munRuta && a.nombre_ruta === nomRuta,
       )
     : [];
 
-  // Hitos que pertenecen a la ruta seleccionada (R50)
   const hitosDeRuta = form.rutaKey
     ? opciones.pasosHitos.filter(
         (p) => p.nombre_estado === estRuta && p.nombre_municipio === munRuta && p.nombre_ruta === nomRuta,
@@ -414,7 +419,7 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
       </div>
 
       {/* Hitos incluidos (R50) */}
-      <div className="space-y-2 rounded border border-gray-200 bg-gray-50/70 p-3">
+      <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
         <span className="block text-sm font-medium text-gray-800">
           Hitos incluidos de la ruta (R50)
         </span>
@@ -430,10 +435,10 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
               return (
                 <label
                   key={k}
-                  className={`flex cursor-pointer items-center gap-1.5 rounded border px-2.5 py-1 text-xs ${
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition ${
                     marcado
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-medium'
-                      : 'border-gray-200 bg-white text-gray-700'
+                      : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
                   }`}
                 >
                   <input type="checkbox" checked={marcado} onChange={() => toggleHito(k)} />
@@ -446,14 +451,14 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
       </div>
 
       {/* Servicios comerciales incluidos */}
-      <div className="space-y-2 rounded border border-gray-200 p-3">
+      <div className="space-y-2 rounded-lg border border-gray-200 p-3">
         <div className="flex items-center justify-between">
           <span className="text-sm font-medium text-gray-800">
             Servicios comerciales incluidos (con sus beneficios/detalles)
           </span>
           <button
             type="button"
-            className={estiloBotonSecundario}
+            className={btnSecundario}
             onClick={() =>
               setForm((f) => ({
                 ...f,
@@ -461,7 +466,8 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
               }))
             }
           >
-            + Agregar servicio
+            <Plus className="h-3.5 w-3.5" />
+            Agregar servicio
           </button>
         </div>
 
@@ -470,7 +476,7 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
         )}
 
         {form.servicios.map((serv, sIdx) => (
-          <div key={sIdx} className="space-y-2 rounded border border-gray-200 bg-gray-50/60 p-3">
+          <div key={sIdx} className="space-y-2 rounded-lg border border-gray-200 bg-gray-50/60 p-3">
             <div className="flex flex-wrap items-center gap-2">
               <select
                 required
@@ -491,21 +497,23 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
               </select>
               <button
                 type="button"
-                className={estiloBotonSecundario}
+                className={btnSecundario}
                 onClick={() => {
                   const copia = [...form.servicios];
                   copia[sIdx] = { ...copia[sIdx], detalles: [...copia[sIdx].detalles, ''] };
                   setForm({ ...form, servicios: copia });
                 }}
               >
-                + Detalle
+                <Plus className="h-3.5 w-3.5" />
+                Detalle
               </button>
               <button
                 type="button"
-                className={estiloBotonPeligro}
+                className={btnPeligroSuave}
                 onClick={() => setForm((f) => ({ ...f, servicios: f.servicios.filter((_, i) => i !== sIdx) }))}
               >
-                Quitar servicio
+                <Trash2 className="h-3.5 w-3.5" />
+                Quitar
               </button>
             </div>
 
@@ -527,7 +535,7 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
                 {serv.detalles.length > 1 && (
                   <button
                     type="button"
-                    className={estiloBotonPeligro}
+                    className={btnPeligroSuave}
                     onClick={() => {
                       const copia = [...form.servicios];
                       copia[sIdx] = {
@@ -547,10 +555,10 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
       </div>
 
       <div className="flex justify-end gap-2 pt-2">
-        <button type="button" className={estiloBotonSecundario} onClick={onCancelar}>
+        <button type="button" className={btnSecundario} onClick={onCancelar}>
           Cancelar
         </button>
-        <button type="submit" disabled={enviando} className={estiloBoton}>
+        <button type="submit" disabled={enviando} className={btnPrimario}>
           {enviando ? 'Guardando…' : esEdicion ? 'Guardar cambios' : 'Publicar experiencia'}
         </button>
       </div>
@@ -608,13 +616,14 @@ export default function PaginaExperiencias() {
         {puedeGestionar && opciones && (
           <button
             type="button"
-            className={estiloBoton}
+            className={btnPrimario}
             onClick={() => {
               setMensaje(null);
               setModal({ tipo: 'nuevo' });
             }}
           >
-            + Nueva experiencia
+            <Plus className="h-4 w-4" />
+            Nueva experiencia
           </button>
         )}
       </div>
@@ -622,10 +631,10 @@ export default function PaginaExperiencias() {
       <Aviso tipo="ok">{mensaje}</Aviso>
       <Aviso>{error}</Aviso>
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
         <select
           aria-label="Filtrar por vigencia"
-          className={`${estiloInput} w-52`}
+          className={`${selectCompacto} w-52`}
           value={vigencia}
           onChange={(e) => setVigencia(e.target.value)}
         >
@@ -649,17 +658,19 @@ export default function PaginaExperiencias() {
           puedeGestionar
             ? (fila) => (
                 <div className="flex gap-2">
-                  <button type="button" className={estiloBotonSecundario} onClick={() => abrirEdicion(fila)}>
+                  <button type="button" className={btnSecundario} onClick={() => abrirEdicion(fila)}>
+                    <Pencil className="h-3.5 w-3.5" />
                     Editar
                   </button>
                   <button
                     type="button"
-                    className={estiloBotonPeligro}
+                    className={btnPeligroSuave}
                     onClick={() => {
                       setMensaje(null);
                       setModal({ tipo: 'eliminar', fila, enviando: false, error: null });
                     }}
                   >
+                    <Trash2 className="h-3.5 w-3.5" />
                     Eliminar
                   </button>
                 </div>
@@ -694,10 +705,10 @@ export default function PaginaExperiencias() {
               {fechaCorta(modal.fila.fecha_activacion)})? Si ya tiene credenciales emitidas asociadas, no se podrá eliminar.
             </p>
             <div className="flex justify-end gap-2">
-              <button type="button" className={estiloBotonSecundario} onClick={() => setModal(null)}>
+              <button type="button" className={btnSecundario} onClick={() => setModal(null)}>
                 Cancelar
               </button>
-              <button type="button" disabled={modal.enviando} className={estiloBotonPeligro} onClick={eliminar}>
+              <button type="button" disabled={modal.enviando} className={btnPeligroSolido} onClick={eliminar}>
                 {modal.enviando ? 'Eliminando…' : 'Eliminar'}
               </button>
             </div>

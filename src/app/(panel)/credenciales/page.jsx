@@ -1,228 +1,260 @@
 'use client';
-// Autor: Samuel Sangroni (C.I. 30.849.206) — GC-02 Validar credencial (REQ-CON-07)
-import { useEffect, useState } from 'react';
+// Autor: Samuel Sangroni (C.I. 30.849.206) — V-08 Mis credenciales (REQ-CRUD-15)
+import { useState } from 'react';
+import Link from 'next/link';
+import { QRCodeSVG } from 'qrcode.react';
+import { Plus, QrCode, XCircle, Copy, Check } from 'lucide-react';
+import TablaDatos from '@/components/ui/TablaDatos';
+import Modal from '@/components/ui/Modal';
 import Aviso from '@/components/ui/Aviso';
-import { Campo, estiloBoton, estiloBotonSecundario, estiloInput } from '@/components/ui/Formulario';
+import {
+  btnPrimario,
+  btnSecundario,
+  btnPeligroSuave,
+  btnPeligroSolido,
+  selectCompacto,
+} from '@/modulos/territorio/estilos';
 import { clasesChip } from '@/lib/estados';
 import { fechaHora } from '@/lib/formato';
-import { llamar, conParametros } from '@/lib/cliente';
+import { llamar } from '@/lib/cliente';
 
-export default function PaginaValidarCredencial() {
-  const [codigo, setCodigo] = useState('');
-  const [resultado, setResultado] = useState(null);
-  const [recienCanjeada, setRecienCanjeada] = useState(null);
-  const [asignadas, setAsignadas] = useState([]);
-  const [consultando, setConsultando] = useState(false);
-  const [canjeando, setCanjeando] = useState(false);
-  const [error, setError] = useState(null);
+const COLUMNAS = [
+  {
+    clave: 'cod_verificacion',
+    titulo: 'Código',
+    render: (f) => <code className="rounded bg-gray-100 px-1.5 py-0.5 text-xs font-semibold">{f.cod_verificacion}</code>,
+  },
+  {
+    clave: 'tipo_reserva',
+    titulo: 'Reserva',
+    ordenable: false,
+    render: (f) => (
+      <div>
+        <span className="font-medium text-gray-900">{f.descripcion_reserva}</span>
+        <span className="ml-1.5 rounded bg-gray-100 px-1.5 py-0.5 text-[11px] uppercase text-gray-600">
+          {f.tipo_reserva}
+        </span>
+      </div>
+    ),
+  },
+  {
+    clave: 'fecha_hora_programada',
+    titulo: 'Programada',
+    render: (f) => fechaHora(f.fecha_hora_programada),
+  },
+  { clave: 'cantidad_beneficiarios', titulo: 'Pers.' },
+  {
+    clave: 'monto_abonado',
+    titulo: 'Monto',
+    render: (f) => `$${Number(f.monto_abonado).toFixed(2)}`,
+  },
+  {
+    clave: 'estado',
+    titulo: 'Estado',
+    render: (f) => (
+      <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${clasesChip(f.estado)}`}>
+        {f.estado}
+      </span>
+    ),
+  },
+];
 
-  async function cargarAsignadas() {
-    const r = await llamar('/api/credenciales?tamano=10&orden=fecha_hora_programada&dir=desc');
-    if (r.ok) setAsignadas(r.datos.filas ?? []);
+export default function PaginaMisCredenciales() {
+  const [version, setVersion] = useState(0);
+  const [estado, setEstado] = useState('');
+  const [tipo, setTipo] = useState('');
+  const [modal, setModal] = useState(null);
+  const [copiado, setCopiado] = useState(false);
+  const [mensaje, setMensaje] = useState(null);
+
+  async function cancelarCredencial() {
+    setModal((m) => ({ ...m, enviando: true, error: null }));
+    const r = await llamar(`/api/credenciales/${encodeURIComponent(modal.fila.cod_verificacion)}`, 'PATCH');
+    if (!r.ok) return setModal((m) => ({ ...m, enviando: false, error: r.error }));
+    setModal(null);
+    setMensaje(`Credencial ${modal.fila.cod_verificacion} cancelada`);
+    setVersion((v) => v + 1);
   }
 
-  useEffect(() => {
-    cargarAsignadas();
-  }, []);
-
-  async function verificar(codigoBuscar = codigo) {
-    const limpio = String(codigoBuscar).trim();
-    if (!limpio) return;
-    setCodigo(limpio);
-    setError(null);
-    setRecienCanjeada(null);
-    setConsultando(true);
-    const r = await llamar(conParametros('/api/credenciales/validar', { codigo: limpio }));
-    setConsultando(false);
-    if (!r.ok) {
-      setResultado(null);
-      return setError(r.error);
-    }
-    setResultado(r.datos);
+  function copiarCodigo(cod) {
+    navigator.clipboard?.writeText(cod);
+    setCopiado(true);
+    setTimeout(() => setCopiado(false), 1800);
   }
-
-  async function canjear() {
-    if (!resultado?.cod_verificacion) return;
-    setError(null);
-    setCanjeando(true);
-    const r = await llamar('/api/credenciales/validar', 'POST', {
-      cod_verificacion: resultado.cod_verificacion,
-    });
-    setCanjeando(false);
-    if (!r.ok) return setError(r.error);
-
-    const horaCanje = new Date().toLocaleTimeString('es-VE', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    setRecienCanjeada({ hora: horaCanje, mensaje: r.datos.mensaje });
-    setResultado(r.datos.verificacion);
-    cargarAsignadas();
-  }
-
-  function limpiarParaSiguiente() {
-    setCodigo('');
-    setResultado(null);
-    setRecienCanjeada(null);
-    setError(null);
-  }
-
-  const esExitoVisual = Boolean(recienCanjeada || resultado?.es_canjeable);
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-gray-600">
-        Verifique el código de verificación presentado por el visitante y ejecute el canje en tiempo real (REQ-CON-07).
-      </p>
-
-      <Aviso>{error}</Aviso>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          verificar();
-        }}
-        className="space-y-3 rounded-lg border border-gray-200 bg-white p-4"
-      >
-        <Campo etiqueta="Código de verificación *">
-          <input
-            required
-            className={`${estiloInput} font-mono uppercase`}
-            value={codigo}
-            onChange={(e) => setCodigo(e.target.value)}
-            placeholder="Ej.: RV-2026-0001"
-          />
-        </Campo>
-        <button type="submit" disabled={consultando} className={`${estiloBoton} w-full`}>
-          {consultando ? 'Verificando…' : 'Verificar credencial'}
-        </button>
-      </form>
-
-      {resultado && (
-        <div
-          className={`rounded-lg border p-4 space-y-3 ${
-            esExitoVisual
-              ? 'border-emerald-400 bg-emerald-50/80'
-              : 'border-amber-300 bg-amber-50/70'
-          }`}
-        >
-          {recienCanjeada ? (
-            <div className="flex items-center gap-3 rounded-md bg-emerald-600 px-4 py-3 text-white shadow-sm">
-              <svg
-                className="h-7 w-7 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <path d="m9 12 2 2 4-4" />
-              </svg>
-              <div>
-                <p className="text-sm font-bold">¡Credencial canjeada exitosamente!</p>
-                <p className="text-xs text-emerald-100">
-                  Registro confirmado hoy a las {recienCanjeada.hora} · Código {resultado.cod_verificacion}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-sm font-bold text-gray-900">{resultado.cod_verificacion}</span>
-              {resultado.estado_actual && (
-                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${clasesChip(resultado.estado_actual)}`}>
-                  {resultado.estado_actual}
-                </span>
-              )}
-            </div>
-          )}
-
-          {!recienCanjeada && (
-            <p className={`text-sm font-semibold ${resultado.es_canjeable ? 'text-emerald-800' : 'text-amber-900'}`}>
-              {resultado.motivo}
-            </p>
-          )}
-
-          {resultado.existe && (
-            <dl className="grid grid-cols-2 gap-y-1.5 text-xs text-gray-700 border-t border-black/10 pt-2">
-              <dt className="text-gray-500">Estado:</dt>
-              <dd>
-                <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${clasesChip(resultado.estado_actual)}`}>
-                  {resultado.estado_actual}
-                </span>
-              </dd>
-              <dt className="text-gray-500">Tipo:</dt>
-              <dd className="uppercase font-medium">{resultado.tipo_reserva}</dd>
-              <dt className="text-gray-500">Reserva:</dt>
-              <dd className="font-medium text-gray-900">{resultado.descripcion_reserva}</dd>
-              <dt className="text-gray-500">Programada:</dt>
-              <dd>{fechaHora(resultado.fecha_hora_programada)}</dd>
-              <dt className="text-gray-500">Beneficiarios:</dt>
-              <dd>{resultado.cantidad_beneficiarios}</dd>
-              <dt className="text-gray-500">Monto:</dt>
-              <dd>${Number(resultado.monto_abonado ?? 0).toFixed(2)}</dd>
-            </dl>
-          )}
-
-          {resultado.detalles_servicio?.length > 0 && (
-            <div className="rounded bg-white/80 p-2 text-xs text-gray-700">
-              <p className="font-medium mb-1">Detalles del servicio:</p>
-              <ul className="list-disc pl-4">
-                {resultado.detalles_servicio.map((d) => <li key={d}>{d}</li>)}
-              </ul>
-            </div>
-          )}
-
-          {resultado.es_canjeable && !recienCanjeada && (
-            <button type="button" disabled={canjeando} onClick={canjear} className={`${estiloBoton} w-full`}>
-              {canjeando ? 'Canjeando…' : 'Confirmar canje ahora'}
-            </button>
-          )}
-
-          {recienCanjeada && (
-            <button type="button" onClick={limpiarParaSiguiente} className={`${estiloBotonSecundario} w-full`}>
-              Validar otra credencial
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Lista rápida de credenciales asignadas al comercio/guía conectado */}
-      <div className="space-y-2 rounded-lg border border-gray-200 bg-white p-4">
-        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-          Credenciales asignadas a tu cuenta ({asignadas.length})
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-gray-600">
+          Credenciales digitales emitidas con código QR para presentar en el punto de canje (REQ-CRUD-15).
         </p>
-        {asignadas.length === 0 ? (
-          <p className="text-xs text-gray-500">No hay credenciales asignadas para validar.</p>
-        ) : (
-          <div className="divide-y divide-gray-100">
-            {asignadas.map((c) => (
-              <div key={c.cod_verificacion} className="flex items-center justify-between gap-2 py-2 text-xs">
-                <div>
-                  <p className="font-mono font-semibold text-gray-900">{c.cod_verificacion}</p>
-                  <p className="text-gray-600">{c.descripcion_reserva}</p>
-                  <p className="text-gray-500">{fechaHora(c.fecha_hora_programada)}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${clasesChip(c.estado)}`}>
-                    {c.estado}
-                  </span>
-                  <button
-                    type="button"
-                    className={estiloBotonSecundario}
-                    onClick={() => verificar(c.cod_verificacion)}
-                  >
-                    Cargar
-                  </button>
-                </div>
-              </div>
-            ))}
+        <Link href="/credenciales/comprar" className={btnPrimario}>
+          <Plus className="h-4 w-4" />
+          Comprar credencial
+        </Link>
+      </div>
+
+      <Aviso tipo="ok">{mensaje}</Aviso>
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        <select
+          aria-label="Filtrar por estado"
+          className={`${selectCompacto} w-48`}
+          value={estado}
+          onChange={(e) => setEstado(e.target.value)}
+        >
+          <option value="">Todos los estados</option>
+          {['emitido', 'canjeado', 'vencido', 'cancelado'].map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Filtrar por tipo"
+          className={`${selectCompacto} w-52`}
+          value={tipo}
+          onChange={(e) => setTipo(e.target.value)}
+        >
+          <option value="">Todos los tipos</option>
+          <option value="experiencia">Experiencia</option>
+          <option value="hito">Hito</option>
+          <option value="servicio">Servicio comercial</option>
+        </select>
+      </div>
+
+      <TablaDatos
+        url="/api/credenciales"
+        columnas={COLUMNAS}
+        version={version}
+        filtros={{ estado, tipo }}
+        claveFila={(f) => f.cod_verificacion}
+        ordenInicial="fecha_hora_programada"
+        dirInicial="desc"
+        placeholder="Buscar por código, hito o experiencia…"
+        acciones={(fila) => (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className={btnSecundario}
+              onClick={() => {
+                setMensaje(null);
+                setCopiado(false);
+                setModal({ tipo: 'ver', fila });
+              }}
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              Ver QR
+            </button>
+            {fila.estado === 'emitido' && (
+              <button
+                type="button"
+                className={btnPeligroSuave}
+                onClick={() => {
+                  setMensaje(null);
+                  setModal({ tipo: 'cancelar', fila, enviando: false, error: null });
+                }}
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                Cancelar
+              </button>
+            )}
           </div>
         )}
-      </div>
+      />
+
+      {modal?.tipo === 'ver' && (
+        <Modal titulo="Pase digital de acceso" onCerrar={() => setModal(null)} ancho="max-w-md">
+          <div className="overflow-hidden rounded-xl border border-emerald-200 bg-white shadow-xs">
+            <div className="bg-emerald-700 px-5 py-3 text-white flex items-center justify-between">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-emerald-100">RutasVenezuela · {modal.fila.tipo_reserva}</p>
+                <p className="text-sm font-bold leading-snug">{modal.fila.descripcion_reserva}</p>
+              </div>
+              <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${clasesChip(modal.fila.estado)}`}>
+                {modal.fila.estado}
+              </span>
+            </div>
+
+            <div className="flex flex-col items-center bg-gray-50/70 px-5 py-5 border-b border-dashed border-gray-300">
+              <div className="rounded-xl bg-white p-3.5 shadow-sm border border-gray-200">
+                <QRCodeSVG value={modal.fila.cod_verificacion} size={172} />
+              </div>
+              <div className="mt-3 flex items-center gap-2">
+                <span className="font-mono text-base font-bold tracking-wide text-gray-900">
+                  {modal.fila.cod_verificacion}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copiarCodigo(modal.fila.cod_verificacion)}
+                  className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 cursor-pointer"
+                  title="Copiar código"
+                >
+                  {copiado ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiado ? 'Copiado' : 'Copiar'}
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <dl className="grid grid-cols-2 gap-y-2 text-xs">
+                <dt className="text-gray-500">Programada:</dt>
+                <dd className="font-medium text-gray-900 text-right">{fechaHora(modal.fila.fecha_hora_programada)}</dd>
+                {modal.fila.fecha_hora_canje && (
+                  <>
+                    <dt className="text-gray-500">Canjeada:</dt>
+                    <dd className="font-medium text-emerald-700 text-right">{fechaHora(modal.fila.fecha_hora_canje)}</dd>
+                  </>
+                )}
+                <dt className="text-gray-500">Beneficiarios:</dt>
+                <dd className="font-medium text-gray-900 text-right">{modal.fila.cantidad_beneficiarios}</dd>
+                <dt className="text-gray-500">Monto abonado:</dt>
+                <dd className="font-semibold text-gray-900 text-right">${Number(modal.fila.monto_abonado).toFixed(2)}</dd>
+                <dt className="text-gray-500">Validador:</dt>
+                <dd className="text-gray-900 text-right">{modal.fila.nombre_validador}</dd>
+              </dl>
+
+              {modal.fila.detalles_servicio?.length > 0 && (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs">
+                  <p className="font-semibold text-gray-700 mb-1">Detalles del servicio:</p>
+                  <ul className="list-disc pl-4 text-gray-600 space-y-0.5">
+                    {modal.fila.detalles_servicio.map((d) => <li key={d}>{d}</li>)}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 flex justify-end">
+            <button type="button" className={btnSecundario} onClick={() => setModal(null)}>
+              Cerrar
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {modal?.tipo === 'cancelar' && (
+        <Modal titulo="Cancelar credencial" onCerrar={() => setModal(null)} ancho="max-w-md">
+          <div className="space-y-4">
+            <Aviso>{modal.error}</Aviso>
+            <p className="text-sm text-gray-700">
+              ¿Cancelar la credencial <strong>{modal.fila.cod_verificacion}</strong> ({modal.fila.descripcion_reserva})?
+              Esta acción liberará los cupos si correspondía a una experiencia y no se puede deshacer.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={btnSecundario} onClick={() => setModal(null)}>
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={modal.enviando}
+                className={btnPeligroSolido}
+                onClick={cancelarCredencial}
+              >
+                {modal.enviando ? 'Cancelando…' : 'Confirmar cancelación'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
