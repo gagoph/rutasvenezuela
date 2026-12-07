@@ -48,8 +48,8 @@ async function conteo(vis) {
             (SELECT count(*)::int FROM recorrido WHERE (tipo_documento, num_documento) = ($1, $2)
                                                    AND fecha_hora_fin IS NULL) AS en_curso,
             (SELECT count(*)::int FROM visita WHERE (tipo_documento, num_documento) = ($1, $2)) AS visitas,
-            (SELECT count(*)::int FROM evaluacion
-              WHERE (tipo_doc_rec, num_doc_rec) = ($1, $2) OR (tipo_doc_vis, num_doc_vis) = ($1, $2)) AS evaluaciones`,
+            (SELECT count(*)::int FROM evaluacion WHERE (tipo_doc_rec, num_doc_rec) = ($1, $2)) AS evaluaciones_recorridos,
+            (SELECT count(*)::int FROM evaluacion WHERE (tipo_doc_vis, num_doc_vis) = ($1, $2)) AS evaluaciones_visitas`,
     [vis.tipo_doc, vis.num_doc]);
   return fila;
 }
