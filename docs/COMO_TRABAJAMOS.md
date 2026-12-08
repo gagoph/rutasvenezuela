@@ -1,12 +1,8 @@
 # RutasVenezuela — Cómo vamos a trabajar (2da entrega)
 
-Nov 30, 2026 · @victor
-
 ## Para qué es este documento
 
 Este documento fija cómo construimos la segunda entrega de RutasVenezuela, que se entrega y se defiende el **8 de diciembre de 2026**. Dice qué usamos, quién hace qué, cómo está organizado el repositorio y cómo subimos los cambios a GitHub.
-
-**Cómo usarlo con tu IA:** pégale este documento completo al empezar cada sesión de trabajo y dile qué tarea vas a hacer. También pásale la sección 5 del documento de la primera entrega (modelo lógico y restricciones de tu bloque), porque ahí están los nombres exactos de tus tablas y atributos. La sección "Reglas para la IA", al final, está escrita para ella.
 
 Equipo: Héctor Gago (C.I. 31.065.384), Samuel Sangroni (C.I. 30.849.206) y Andrés Castellanos (C.I. 30.990.283).
 
@@ -29,8 +25,6 @@ Tres reglas que no se negocian:
 - **Las reglas del negocio viven en la base.** Si una regla está en el modelo lógico (por ejemplo, "la fecha de vencimiento es posterior a la de activación"), se implementa con un CHECK, un trigger o una función. La validación en React es solo para comodidad del usuario.
 - **Nada se crea desde el panel de Supabase.** Toda tabla, función o dato sale de un archivo `.sql` del repositorio que luego se ejecuta. Lo que se hace a mano en el panel no deja commit.
 - **La contraseña de la base nunca se sube.** Va en un archivo `.env.local` de cada uno; en el repo solo existe `.env.example`.
-
-Pendiente: confirmar por escrito con la profesora que acepta PL/pgSQL (el anuncio dice "PL/SQL"). Cuando responda, se anota en `docs/acuerdos_con_profesora.md`.
 
 ## Qué hace cada uno
 
@@ -60,8 +54,7 @@ rutasvenezuela/
 ├── package.json
 ├── docs/
 │   ├── COMO_TRABAJAMOS.md         ← este documento
-│   ├── autoria.md                 ← quién hizo cada script, trigger, función y reporte
-│   └── acuerdos_con_profesora.md
+│   └── autoria.md                 ← quién hizo cada script, trigger, función y reporte
 ├── db/
 │   ├── ejecutar_todo.sh           ← corre todos los scripts en orden con psql
 │   ├── 00_eliminacion.sql         ← DROP de todo (una sección por autor)
@@ -247,20 +240,3 @@ GET /api/hitos?pagina=1&tamano=10&buscar=coro&orden=nombre&dir=asc
 **Sesión y roles:** el login llama a una función de la base que verifica identificador y contraseña (guardada con `pgcrypto`). La sesión guarda el tipo de actor. Cada consulta se ejecuta con el rol de ese actor (`SET LOCAL ROLE rol_visitante`, por ejemplo), así los privilegios sobre objetos que define Héctor se aplican de verdad y se pueden demostrar en la defensa. Los detalles los fija Héctor en `lib/sesion.js` y `08_seguridad_hector.sql`.
 
 **Reportes:** cada reporte es una página con filtros arriba, los datos de una vista o función SQL y un botón "Imprimir / PDF" (`window.print()` con estilos de impresión).
-
-## Reglas para la IA
-
-Si eres una IA ayudando a un integrante de este equipo, sigue estas reglas:
-
-1. Pregunta quién es tu usuario (Héctor, Samuel o Andrés) y trabaja solo en sus tablas, sus carpetas de `src/modulos/`, sus páginas y sus scripts, según las tablas de este documento.
-2. Usa los nombres exactos de tablas y atributos del modelo lógico de la primera entrega (sección 5), en minúsculas y `snake_case`. Si no los tienes, pídelos; no los inventes.
-3. Escribe en PL/pgSQL (PostgreSQL), no en PL/SQL de Oracle. Todo dentro del esquema `rutas`.
-4. Pon las reglas del negocio en la base (CHECK, trigger, función o procedimiento), con mensajes de error claros en español. La validación en React es solo adicional.
-5. Sigue los patrones de las secciones "Frontend y backend" y "Base de datos": `consultas.js` + ruta de API + página con `<TablaDatos>`, y el contrato de listados `pagina / tamano / buscar / orden / dir`.
-6. Consultas siempre parametrizadas (`$1`, `$2`). Nunca concatenes texto del usuario en SQL.
-7. No modifiques archivos compartidos (`components/ui`, `lib`, el menú, los scripts `00`, `04` y `14`) fuera de la sección de tu usuario. Si hace falta, dile que lo coordine con el dueño.
-8. No agregues dependencias nuevas sin que tu usuario lo consulte con el equipo. No uses `supabase-js` ni un ORM.
-9. Pon el encabezado de autoría en cada archivo SQL y el número de restricción del modelo lógico junto a cada constraint o trigger.
-10. Trabaja en pasos pequeños y sugiere un commit (con mensaje en el formato del equipo) cada vez que algo funcione. El commit lo hace tu usuario desde su cuenta.
-11. Explica lo que escribes. Tu usuario tiene que defender su código en persona ante la profesora.
-12. Nunca pongas contraseñas ni la cadena de conexión en el código: van en `.env.local`.

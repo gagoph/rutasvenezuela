@@ -3,8 +3,6 @@
 import clsx from 'clsx';
 import { Building2, Compass, LayoutGrid, LogIn, ShieldCheck, Store, Table2, UserRound, } from 'lucide-react';
 import { Enlace } from '@/components/ui/Enlace';
-import { fecha } from '@/lib/formato';
-import { HOY } from '@/datos-ejemplo/incidencias';
 import { GRUPO_COMPARTIDAS, menuDelActor } from '@/components/layout/registro';
 import { usePantallaActual } from '@/components/layout/usePantallaActual';
 
@@ -61,9 +59,5 @@ export function Menu({ actor }) {
             </section>);
         })}
       </nav>
-
-      <p className="border-t border-borde px-5 py-3 text-ayuda text-texto-suave">
-        Fecha del mockup: <span className="tabular-nums">{fecha(HOY)}</span>
-      </p>
     </aside>);
 }
