@@ -1289,7 +1289,9 @@ BEGIN
     RETURN QUERY
     SELECT DISTINCT
         'incidencia_tramo'::VARCHAR,
-        (i.cod_via || ' - Tramo ' || i.num_tramo)::TEXT,
+        -- Nombre de la vía (como en el resto de la app); si la vía no tiene nombre, su código.
+        (COALESCE((SELECT v.nombre FROM via v WHERE v.cod_via = i.cod_via), 'Vía ' || i.cod_via)
+            || ' · Tramo ' || i.num_tramo)::TEXT,
         i.severidad::VARCHAR,
         i.narrativa::TEXT,
         NULL::NUMERIC
