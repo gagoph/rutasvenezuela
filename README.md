@@ -59,4 +59,4 @@ Los crea `db/ejecutar_todo.sh` (datos de `db/11_datos_3_actores_hector.sql`). En
 - `src/app/` — páginas y rutas de API.
 - `src/modulos/` — lógica y componentes de cada módulo.
 - `src/components/` y `src/lib/` — piezas compartidas.
-- `docs/` — forma de trabajo del equipo, autoría y acuerdos con la profesora.
+- `docs/` — forma de trabajo del equipo y autoría.

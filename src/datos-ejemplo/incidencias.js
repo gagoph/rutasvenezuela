@@ -1,4 +1,4 @@
-/** "Hoy" del mockup. */
+/** Fecha de referencia de los datos de ejemplo. */
 export const HOY = '2026-11-04';
 /** El reporte que se crea en V-09 recibe este número. */
 export const NUMERO_NUEVA_INCIDENCIA = '000148';
