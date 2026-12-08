@@ -1189,7 +1189,7 @@ BEGIN
         ev.indice_seguridad,
         ev.fecha_emision,
         ev.opinion::TEXT,
-        (v.nombres || ' ' || v.apellidos)::TEXT AS visitante,
+        (split_part(v.nombres, ' ', 1) || ' ' || left(v.apellidos, 1) || '.')::TEXT AS visitante,
         r.fecha_hora_fin AS fecha_recorrido
     FROM evaluacion ev
     JOIN recorrido r
@@ -1205,7 +1205,7 @@ BEGIN
       AND r.fecha_hora_fin IS NOT NULL
     ORDER BY ev.fecha_emision DESC;
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = rutas, public;
 
 -- Evaluaciones verificadas de un hito (respaldadas por visita registrada).
 CREATE OR REPLACE FUNCTION fn_evaluaciones_hito(
@@ -1231,7 +1231,7 @@ BEGIN
         ev.indice_seguridad,
         ev.fecha_emision,
         ev.opinion::TEXT,
-        (v.nombres || ' ' || v.apellidos)::TEXT AS visitante,
+        (split_part(v.nombres, ' ', 1) || ' ' || left(v.apellidos, 1) || '.')::TEXT AS visitante,
         vis.fecha_hora AS fecha_visita
     FROM evaluacion ev
     JOIN visita vis
@@ -1247,7 +1247,7 @@ BEGIN
       AND vis.nombre_hito      = p_nombre_hito
     ORDER BY ev.fecha_emision DESC;
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = rutas, public;
 
 -- =============================================
 -- 10. REQ-FVA-03: Alerta de seguridad al planificar una ruta (HU-REP-03)
@@ -1345,7 +1345,7 @@ BEGIN
     GROUP BY vis.nombre_estado, vis.nombre_municipio, vis.nombre_parroquia, vis.nombre_hito
     HAVING COUNT(*) >= 5 AND AVG(ev.indice_seguridad) < 2.5;
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = rutas, public;
 
 -- Índice promedio de seguridad percibida de la ruta.
 CREATE OR REPLACE FUNCTION fn_seguridad_promedio_ruta(
@@ -1372,7 +1372,7 @@ BEGIN
       AND r.nombre_ruta      = p_nombre_ruta
       AND r.fecha_hora_fin IS NOT NULL;
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = rutas, public;
 
 -- =============================================
 -- 11. REQ-REP-02: Reporte de Afluencia, Calidad y Seguridad Percibida por Región (HU-REP-03)

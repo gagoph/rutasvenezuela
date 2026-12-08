@@ -51,7 +51,27 @@ Bloque 2: Territorio, Hitos, Realidad Aumentada, Experiencias y Credenciales
 
 | Tipo | Nombre | Archivo | Requisito / restricción |
 | --- | --- | --- | --- |
-| | | | |
+| Tablas | estado, municipio, parroquia, categoria, hito, horario_hito, clasifica_hito, anclaje_ra, experiencia, incluye_hito, incluye_servicio, detalle_servicio_exp, credencial, detalle_reserva_serv | db/01_creacion_samuel.sql | Relaciones 16 a 31; restricciones 33 a 49, 52 a 64 |
+| Llaves foráneas entre bloques | fk_experiencia_comercio, fk_experiencia_guia, fk_experiencia_ruta, fk_incluye_servicio_comercio, fk_credencial_visitante, fk_credencial_comercio_serv, fk_credencial_comercio_val, fk_credencial_guia_val | db/04_fk_entre_bloques.sql | Relaciones 24, 26, 28, 30 |
+| Triggers | trg_estado_minimo_municipio, trg_municipio_minimo_parroquia, trg_horario_hito_solape, trg_horario_hito_libre_acceso, trg_hito_requiere_horario, trg_hito_minimo_categoria | db/05_logica_samuel.sql | Restricciones territoriales, horarios y categorías de hitos |
+| Triggers | trg_r50_incluye_hito, trg_r50_experiencia_ruta, trg_r50_paso_ruta, trg_r51_experiencia_guia, trg_r51_adscrito, trg_experiencia_minimo_contenido, trg_incluye_servicio_minimo_detalle | db/05_logica_samuel.sql | Restricciones 50, 51 y participación total de experiencias |
+| Triggers + funciones | trg_credencial_vencimiento, fn_actualizar_credenciales_vencidas, trg_credencial_experiencia_vigencia_cupo, trg_experiencia_vigencia_y_cupo, trg_credencial_horario_canje, trg_detalle_reserva_solo_servicio, trg_credencial_servicio_minimo_detalle, fn_cupos_disponibles | db/05_logica_samuel.sql | REQ-CRUD-15, cupos, vigencia y horarios de canje |
+| Función | fn_anclajes_ra_cercanos | db/05_logica_samuel.sql | REQ-CON-05 (Visor RA por proximidad) |
+| Función | fn_verificar_credencial, fn_promociones_vigentes_ruta | db/05_logica_samuel.sql | REQ-CON-07 |
+| Función | fn_evaluaciones_ruta, fn_evaluaciones_hito, fn_seguridad_promedio_ruta | db/05_logica_samuel.sql | REQ-CON-04 |
+| Función | fn_alerta_seguridad_ruta | db/05_logica_samuel.sql | REQ-FVA-03 |
+| Función (reporte) | fn_reporte_afluencia_seguridad | db/05_logica_samuel.sql | REQ-REP-02 |
+| Datos de prueba | Estados, municipios, parroquias, categorías, hitos, horarios y anclajes RA | db/09_datos_1_territorio_hitos_samuel.sql | Todas las tablas territoriales, hitos y RA |
+| Datos de prueba | Experiencias promocionales, servicios incluidos y credenciales | db/12_datos_4_experiencias_credenciales_samuel.sql | Tablas comerciales y de credenciales |
+| Modificaciones | UPDATE y ALTER de ejemplo del bloque 2 | db/14_modificacion.sql | Sección de Samuel |
+| Pantalla + API | Delimitación territorial (estados, municipios, parroquias) | src/app/(panel)/territorio, src/app/api/territorio, src/modulos/territorio | I-01, REQ-CRUD-01 |
+| Pantalla + API | Catálogo de categorías | src/app/(panel)/categorias, src/app/api/categorias | I-02, REQ-CRUD-03 |
+| Pantalla + API | Catálogo y formulario integral de hitos (horarios, categorías y anclajes RA) | src/app/(panel)/hitos, src/app/api/hitos, src/app/api/anclajes-ra | I-03, I-04, REQ-CRUD-03, REQ-CRUD-04, REQ-CRUD-05 |
+| Consulta (web) | Visor de realidad aumentada (Google Maps / Street View y proximidad) | src/app/(panel)/realidad-aumentada/visor, src/app/api/realidad-aumentada | V-10, REQ-CON-05 |
+| Pantalla + API | Experiencias promocionales | src/app/(panel)/experiencias, src/app/api/experiencias | GC-01, REQ-CRUD-12 |
+| Pantalla + API | Comprar credencial, Mis credenciales y Validar/canjear credencial | src/app/(panel)/credenciales, src/app/api/credenciales, src/modulos/comercial | V-07, V-08, GC-02, REQ-CRUD-15, REQ-CON-07 |
+| Consulta + Valor agregado (web) | Valoraciones, Promociones vigentes y Alerta de seguridad en detalle de ruta | src/modulos/comercial/componentes/DetalleRutaComercial.jsx, pestañas en src/app/(panel)/rutas/[id] | V-02, REQ-CON-04, REQ-FVA-03 |
+| Reporte (web) | Reporte de afluencia, calidad y seguridad percibida | src/app/(panel)/reportes/afluencia, src/app/api/reportes/afluencia | I-11, REQ-REP-02 |
 
 ## Andrés Castellanos (C.I. 30.990.283)
 

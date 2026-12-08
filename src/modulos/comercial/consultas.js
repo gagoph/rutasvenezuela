@@ -15,7 +15,7 @@ function fechaHoraInput(v, nombre) {
 }
 
 function generarCodigoVerificacion() {
-  const hoy = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas' }).format(new Date()).replace(/-/g, '');
   const sufijo = randomBytes(3).toString('hex').toUpperCase();
   return `RV-${hoy}-${sufijo}`;
 }

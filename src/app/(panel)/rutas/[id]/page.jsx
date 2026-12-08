@@ -11,9 +11,10 @@ import { obtenerRuta, serviciosEnRuta, paradasEnRuta, agendaCultural } from '@/m
 import { puedeGestionarRuta } from '@/modulos/rutas/permisos';
 import { leerSesion } from '@/lib/sesion';
 import { ErrorApi } from '@/lib/api';
+import { AlertaSeguridadRuta, EvaluacionesRuta, PromocionesRuta } from '@/modulos/comercial/componentes/DetalleRutaComercial';
 
 const PESTANAS = [
-  ['itinerario', 'Itinerario'], ['agenda', 'Agenda cultural'], ['servicios', 'Servicios en ruta'], ['paradas', 'Paradas y transbordo'],
+  ['itinerario', 'Itinerario'], ['agenda', 'Agenda cultural'], ['servicios', 'Servicios en ruta'], ['paradas', 'Paradas y transbordo'], ['evaluaciones', 'Valoraciones'], ['promociones', 'Promociones'],
 ];
 const MODOS = ['a pie', 'bicicleta', 'transporte público', 'vehículo adaptado'];
 const hoy = () => new Date().toISOString().slice(0, 10);
@@ -173,6 +174,7 @@ export default async function PaginaRuta({ params, searchParams }) {
         {ruta.tipo === 'dinámica' && <Dato etiqueta="Creada por">{ruta.creador}</Dato>}
         {ruta.tipo === 'dinámica' && <Dato etiqueta="Transporte preferido">{ruta.preferencias.join(', ')}</Dato>}
       </dl>
+      <AlertaSeguridadRuta clave={clave} />
 
       <nav role="tablist" className="flex flex-wrap gap-1 border-b border-gray-200">
         {PESTANAS.map(([p, titulo]) => (
@@ -184,6 +186,8 @@ export default async function PaginaRuta({ params, searchParams }) {
       {pestana === 'agenda' && <Agenda clave={clave} sp={sp} />}
       {pestana === 'servicios' && <Servicios clave={clave} sp={sp} />}
       {pestana === 'paradas' && <Paradas clave={clave} />}
+      {pestana === 'evaluaciones' && <EvaluacionesRuta clave={clave} />}
+      {pestana === 'promociones' && <PromocionesRuta clave={clave} />}
     </div>
   );
 }

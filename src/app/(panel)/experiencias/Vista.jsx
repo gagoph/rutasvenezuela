@@ -14,6 +14,7 @@ import {
   selectCompacto,
 } from '@/modulos/territorio/estilos';
 import { codificarClave } from '@/modulos/territorio/clave';
+import { bs } from '@/lib/formato';
 import { llamar } from '@/lib/cliente';
 
 function fechaCorta(iso) {
@@ -81,9 +82,9 @@ const COLUMNAS = [
     titulo: 'Precio final',
     render: (f) => (
       <div className="text-xs">
-        <p className="font-semibold text-gray-900">${Number(f.precio_final).toFixed(2)}</p>
+        <p className="font-semibold text-gray-900">{bs(Number(f.precio_final ?? 0))}</p>
         {Number(f.porcentaje_descuento) > 0 && (
-          <p className="text-emerald-700">-{Number(f.porcentaje_descuento)}% (base ${Number(f.precio_total).toFixed(2)})</p>
+          <p className="text-emerald-700">-{Number(f.porcentaje_descuento)}% (base {bs(Number(f.precio_total ?? 0))})</p>
         )}
       </div>
     ),
@@ -306,7 +307,7 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
             onChange={(e) => setForm({ ...form, fecha_vencimiento: e.target.value })}
           />
         </Campo>
-        <Campo etiqueta="Precio base ($) *">
+        <Campo etiqueta="Precio base (Bs.) *">
           <input
             required
             type="number"
@@ -317,7 +318,7 @@ function FormExperiencia({ opciones, inicial, onGuardado, onCancelar }) {
             onChange={(e) => setForm({ ...form, precio_total: e.target.value })}
           />
         </Campo>
-        <Campo etiqueta="Descuento (%) *" ayuda={`Final: $${precioFinal}`}>
+        <Campo etiqueta="Descuento (%) *" ayuda={`Final: ${bs(Number(precioFinal || 0))}`}>
           <input
             required
             type="number"

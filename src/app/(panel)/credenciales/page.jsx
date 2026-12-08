@@ -3,12 +3,12 @@ import Aviso from "@/components/ui/Aviso";
 import { leerSesion } from "@/lib/sesion";
 import Vista from "./Vista";
 
-const ROLES_PERMITIDOS = ["visitante","administrador"];
+const ROLES_PERMITIDOS = ["visitante", "guia", "comercio", "administrador"];
 
 export default async function Pagina() {
   const sesion = await leerSesion();
   if (!ROLES_PERMITIDOS.includes(sesion?.rol)) {
-    return <Aviso>Solo los visitantes pueden consultar sus credenciales digitales.</Aviso>;
+    return <Aviso>Solo visitantes, guías, comercios y el administrador pueden consultar credenciales.</Aviso>;
   }
   return <Vista />;
 }
