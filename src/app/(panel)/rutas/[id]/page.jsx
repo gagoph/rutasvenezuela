@@ -187,7 +187,7 @@ export default async function PaginaRuta({ params, searchParams }) {
       {pestana === 'servicios' && <Servicios clave={clave} sp={sp} />}
       {pestana === 'paradas' && <Paradas clave={clave} />}
       {pestana === 'evaluaciones' && <EvaluacionesRuta clave={clave} />}
-      {pestana === 'promociones' && <PromocionesRuta clave={clave} />}
+      {pestana === 'promociones' && <PromocionesRuta clave={clave} rol={sesion?.rol} />}
     </div>
   );
 }

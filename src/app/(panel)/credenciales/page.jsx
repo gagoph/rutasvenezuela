@@ -10,5 +10,5 @@ export default async function Pagina() {
   if (!ROLES_PERMITIDOS.includes(sesion?.rol)) {
     return <Aviso>Solo visitantes, guías, comercios y el administrador pueden consultar credenciales.</Aviso>;
   }
-  return <Vista />;
+  return <Vista rol={sesion.rol} />;
 }

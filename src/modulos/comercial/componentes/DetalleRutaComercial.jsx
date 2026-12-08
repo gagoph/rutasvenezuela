@@ -106,7 +106,7 @@ export async function EvaluacionesRuta({ clave }) {
   );
 }
 
-export async function PromocionesRuta({ clave }) {
+export async function PromocionesRuta({ clave, rol }) {
   let filas = [];
   let error = null;
   try {
@@ -157,9 +157,11 @@ export async function PromocionesRuta({ clave }) {
                 <span>
                   Vigente: {formatearFecha(p.fecha_activacion)} al {formatearFecha(p.fecha_vencimiento)} · Cupos {p.cupo_minimo}–{p.cupo_maximo}
                 </span>
-                <Link href="/credenciales/comprar" className="font-semibold text-emerald-700 hover:underline">
-                  Reservar →
-                </Link>
+                {rol === 'visitante' && (
+                  <Link href="/credenciales/comprar" className="font-semibold text-emerald-700 hover:underline">
+                    Reservar →
+                  </Link>
+                )}
               </div>
             </article>
           ))}

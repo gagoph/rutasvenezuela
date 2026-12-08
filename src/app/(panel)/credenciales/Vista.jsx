@@ -59,7 +59,9 @@ const COLUMNAS = [
   },
 ];
 
-export default function PaginaMisCredenciales() {
+export default function PaginaMisCredenciales({ rol }) {
+  // Comprar y cancelar son del visitante titular (y del administrador); guía y comercio solo consultan.
+  const puedeComprar = rol === 'visitante' || rol === 'administrador';
   const [version, setVersion] = useState(0);
   const [estado, setEstado] = useState('');
   const [tipo, setTipo] = useState('');
@@ -88,10 +90,12 @@ export default function PaginaMisCredenciales() {
         <p className="text-sm text-gray-600">
           Credenciales digitales emitidas con código QR para presentar en el punto de canje (REQ-CRUD-15).
         </p>
-        <Link href="/credenciales/comprar" className={btnPrimario}>
-          <Plus className="h-4 w-4" />
-          Comprar credencial
-        </Link>
+        {puedeComprar && (
+          <Link href="/credenciales/comprar" className={btnPrimario}>
+            <Plus className="h-4 w-4" />
+            Comprar credencial
+          </Link>
+        )}
       </div>
 
       <Aviso tipo="ok">{mensaje}</Aviso>
@@ -144,7 +148,7 @@ export default function PaginaMisCredenciales() {
               <QrCode className="h-3.5 w-3.5" />
               Ver QR
             </button>
-            {fila.estado === 'emitido' && (
+            {puedeComprar && fila.estado === 'emitido' && (
               <button
                 type="button"
                 className={btnPeligroSuave}
