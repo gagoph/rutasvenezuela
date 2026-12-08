@@ -36,6 +36,10 @@ SET search_path TO rutas;
 -- ---------------------------------------------
 -- 1. Eliminar roles anteriores (el script se puede ejecutar varias veces)
 -- ---------------------------------------------
+-- Los roles de grupo se borran y se crean de nuevo. Los usuarios app_rutas y admin_rutas
+-- se conservan (solo se les quitan sus privilegios y luego se actualizan): si se borraran,
+-- el pooler de Supabase seguiría entregando a la app conexiones del usuario borrado y todo
+-- fallaría con "permission denied to set role" hasta cortar esas conexiones a mano.
 DO $$
 DECLARE
     v_rol TEXT;
@@ -49,7 +53,9 @@ BEGIN
             -- asigna a sí mismo (PostgreSQL 16+ le da ADMIN OPTION sobre los roles que crea).
             EXECUTE format('GRANT %I TO %I', v_rol, current_user);
             EXECUTE format('DROP OWNED BY %I', v_rol);   -- quita sus privilegios en esta base
-            EXECUTE format('DROP ROLE %I', v_rol);
+            IF v_rol NOT IN ('app_rutas', 'admin_rutas') THEN
+                EXECUTE format('DROP ROLE %I', v_rol);
+            END IF;
         END IF;
     END LOOP;
 END;
@@ -66,12 +72,24 @@ CREATE ROLE rol_comercio    NOLOGIN IN ROLE rol_consulta;
 CREATE ROLE rol_institucion NOLOGIN IN ROLE rol_consulta;
 CREATE ROLE rol_admin       NOLOGIN;
 
+-- Usuarios: se crean la primera vez; en las siguientes ejecuciones se actualizan (sección 1).
+SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rutas')   AS existe_app_rutas,
+       EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin_rutas') AS existe_admin_rutas \gset
+
 -- La app: puede conectarse, pero sin heredar nada. Solo obtiene permisos con SET ROLE.
-CREATE ROLE app_rutas LOGIN NOINHERIT CONNECTION LIMIT 20 PASSWORD :'app_password';
+\if :existe_app_rutas
+    ALTER ROLE app_rutas LOGIN NOINHERIT CONNECTION LIMIT 20 PASSWORD :'app_password';
+\else
+    CREATE ROLE app_rutas LOGIN NOINHERIT CONNECTION LIMIT 20 PASSWORD :'app_password';
+\endif
 GRANT rol_anonimo, rol_visitante, rol_guia, rol_comercio, rol_institucion, rol_admin TO app_rutas;
 
 -- El administrador de la base: hereda rol_admin y puede crear objetos en el esquema.
-CREATE ROLE admin_rutas LOGIN INHERIT CONNECTION LIMIT 3 PASSWORD :'admin_password';
+\if :existe_admin_rutas
+    ALTER ROLE admin_rutas LOGIN INHERIT CONNECTION LIMIT 3 PASSWORD :'admin_password';
+\else
+    CREATE ROLE admin_rutas LOGIN INHERIT CONNECTION LIMIT 3 PASSWORD :'admin_password';
+\endif
 GRANT rol_admin TO admin_rutas;
 
 -- Privilegios de sistema sobre la base y el esquema
