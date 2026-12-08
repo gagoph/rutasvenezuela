@@ -19,6 +19,7 @@ const RUTA_DE = {
     'V-05': '/recorridos',
     'V-06': '/evaluaciones/nueva',
     'V-13': '/evaluaciones',
+    'V-14': '/rutas/recomendador',
     'V-12': '/reportes/hoja-de-ruta',
     'V-01': '/consultas/rutas-por-region',
     'V-03': '/consultas/ficha-hito',
@@ -38,10 +39,6 @@ const RUTA_DE = {
     'C-02': '/reportes/rendimiento-comercial',
     'I-05': '/red-vial',
     'I-06': '/paradas',
-    'CRUD-1': '/paradas/ejemplo-crud/lista',
-    'CRUD-2': '/paradas/ejemplo-crud/crear',
-    'CRUD-3': '/paradas/ejemplo-crud/editar',
-    'CRUD-4': '/paradas/ejemplo-crud/eliminar',
     'I-10': '/reportes/infraestructura'
 };
 
@@ -68,7 +65,6 @@ export const ORDEN_ROLES = [
     'Comercio',
     'Institución',
     'Administrador',
-    'Patrón CRUD',
 ];
 /**
  * Actores (rol de la sesión, lib/sesion.js) que ven en el menú las pantallas de cada grupo.
@@ -82,7 +78,6 @@ const ACTORES_DE_GRUPO = {
     Comercio: ['comercio', 'administrador'],
     Institución: ['institucion', 'administrador'],
     Administrador: ['administrador'],
-    'Patrón CRUD': ['institucion', 'administrador'],
 };
 const TODOS = ['visitante', 'guia', 'comercio', 'institucion', 'administrador'];
 const def = (d) => ({
@@ -114,12 +109,13 @@ export const pantallas = [
     def({ codigo: 'V-05', titulo: 'Mis recorridos y visitas', rol: 'Visitante', requisitos: ['REQ-CRUD-14'], usuario: V, paso: 2 }),
     def({ codigo: 'V-06', titulo: 'Evaluar experiencia', rol: 'Visitante', requisitos: ['REQ-CRUD-14'], usuario: V, paso: 2 }),
     def({ codigo: 'V-07', titulo: 'Comprar credencial', rol: 'Visitante', requisitos: ['REQ-CRUD-15'], actores: ['visitante', 'administrador'], usuario: V, paso: 3 }),
-    def({ codigo: 'V-08', titulo: 'Mis credenciales', rol: 'Visitante', requisitos: ['REQ-CRUD-15'], actores: ['visitante', 'guia', 'comercio', 'administrador'], usuario: V, paso: 3 }),
-    def({ codigo: 'V-09', titulo: 'Reportar incidencia', rol: 'Visitante', requisitos: ['REQ-CRUD-13'], actores: ['visitante', 'guia', 'institucion'], usuario: V, paso: 3 }),
+    def({ codigo: 'V-08', titulo: 'Mis credenciales', rol: 'Visitante', usadaPor: 'Visitante, Guía y Comercio', requisitos: ['REQ-CRUD-15'], actores: ['visitante', 'guia', 'comercio', 'administrador'], usuario: V, paso: 3 }),
+    def({ codigo: 'V-09', titulo: 'Reportar incidencia', rol: 'Visitante', usadaPor: 'Visitante, Guía e Institución', requisitos: ['REQ-CRUD-13'], actores: ['visitante', 'guia', 'institucion'], usuario: V, paso: 3 }),
     def({ codigo: 'V-10', titulo: 'Visor de realidad aumentada', rol: 'Visitante', requisitos: ['Consulta 5', 'REQ-CON-05'], actores: TODOS, usuario: V, paso: 3, marcoTelefono: true }),
-    def({ codigo: 'V-11', titulo: 'Mi perfil', rol: 'Visitante', requisitos: ['REQ-CRUD-08'], actores: ['visitante', 'institucion'], usuario: V, paso: 3 }),
+    def({ codigo: 'V-11', titulo: 'Mi perfil', rol: 'Visitante', usadaPor: 'Visitante e Institución', requisitos: ['REQ-CRUD-08'], actores: ['visitante', 'institucion'], usuario: V, paso: 3 }),
     def({ codigo: 'V-12', titulo: 'Hoja de ruta personalizada', rol: 'Visitante', requisitos: ['REQ-REP-05'], usuario: V, paso: 3 }),
     def({ codigo: 'V-13', titulo: 'Mis evaluaciones', rol: 'Visitante', requisitos: ['REQ-CRUD-14'], usuario: V, paso: 3 }),
+    def({ codigo: 'V-14', titulo: 'Recomendador de recorridos', rol: 'Visitante', requisitos: ['REQ-CON-08'], usuario: V, paso: 3 }),
     /* Guía */
     def({ codigo: 'G-01', titulo: 'Mi perfil de guía', rol: 'Guía', requisitos: ['REQ-CRUD-09'], actores: ['guia'], usuario: G, paso: 5 }),
     def({ codigo: 'G-02', titulo: 'Reporte de desempeño y contrataciones del guía', rol: 'Guía', requisitos: ['REQ-REP-04'], usuario: G, paso: 5 }),
@@ -147,19 +143,14 @@ export const pantallas = [
     def({ codigo: 'A-01', titulo: 'Gestión de actores · Guías', rol: 'Administrador', requisitos: ['REQ-CRUD-09'], ruta: '/guias', usuario: USUARIOS.administrador, paso: 1 }),
     def({ codigo: 'A-01', titulo: 'Gestión de actores · Comercios', rol: 'Administrador', requisitos: ['REQ-CRUD-10'], ruta: '/comercios', usuario: USUARIOS.administrador, paso: 1 }),
     def({ codigo: 'A-01', titulo: 'Gestión de actores · Instituciones', rol: 'Administrador', requisitos: ['REQ-CRUD-11'], ruta: '/instituciones', usuario: USUARIOS.administrador, paso: 1 }),
-    /* Patrón CRUD (ejemplo: Paradas; usuario de Institución) */
-    def({ codigo: 'CRUD-1', titulo: 'Lista', rol: 'Patrón CRUD', requisitos: ['REQ-CRUD-07'], usuario: I, paso: 4 }),
-    def({ codigo: 'CRUD-2', titulo: 'Crear', rol: 'Patrón CRUD', requisitos: ['REQ-CRUD-07'], usuario: I, paso: 4 }),
-    def({ codigo: 'CRUD-3', titulo: 'Ver / Editar', rol: 'Patrón CRUD', requisitos: ['REQ-CRUD-07'], usuario: I, paso: 4 }),
-    def({ codigo: 'CRUD-4', titulo: 'Eliminar', rol: 'Patrón CRUD', requisitos: ['REQ-CRUD-07'], usuario: I, paso: 4 }),
 ];
 /** Grupos propios de cada actor: van primero y con su nombre. */
 const GRUPOS_PROPIOS = {
     visitante: ['Visitante'],
     guia: ['Guía'],
     comercio: ['Comercio'],
-    institucion: ['Institución', 'Patrón CRUD'],
-    administrador: ['Administrador', 'Visitante', 'Guía', 'Comercio', 'Institución', 'Patrón CRUD'],
+    institucion: ['Institución'],
+    administrador: ['Administrador', 'Visitante', 'Guía', 'Comercio', 'Institución'],
 };
 export const GRUPO_COMPARTIDAS = 'Otras pantallas';
 
